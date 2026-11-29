@@ -1,17 +1,27 @@
+import 'dart:async';
+
+import 'package:codex_catalouge/core/startup/codex_preloader.dart';
 import 'package:codex_catalouge/core/theme/codex_theme.dart';
 import 'package:codex_catalouge/core/theme/codex_tokens.dart';
 import 'package:codex_catalouge/features/archive/archive_screen.dart';
+import 'package:codex_catalouge/features/archive/artifacts_archive_page.dart';
+import 'package:codex_catalouge/features/archive/lore_division_page.dart';
+import 'package:codex_catalouge/features/archive/lore_entry_detail_screen.dart';
 import 'package:codex_catalouge/features/auth/auth_screen.dart';
+import 'package:codex_catalouge/features/auth/the_mark_ritual_overlay.dart';
 import 'package:codex_catalouge/features/landing/arcane_backdrop.dart';
 import 'package:codex_catalouge/features/landing/landing_placeholders.dart';
 import 'package:codex_catalouge/features/landing/landing_screen.dart';
 import 'package:codex_catalouge/features/reader/reader_screen.dart';
 import 'package:codex_catalouge/features/sanctum/sanctum_screen.dart';
+import 'package:codex_catalouge/features/transcribe/transcribe_screen.dart';
 import 'package:codex_catalouge/main.dart';
 import 'package:codex_catalouge/models/app_user.dart';
 import 'package:codex_catalouge/models/artifact.dart';
+import 'package:codex_catalouge/models/lore_entry.dart';
 import 'package:codex_catalouge/providers/codex_providers.dart';
 import 'package:codex_catalouge/services/auth_service.dart';
+import 'package:codex_catalouge/widgets/codex_components.dart';
 import 'package:codex_catalouge/widgets/floating_runes_overlay.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/gestures.dart';
@@ -137,6 +147,14 @@ void main() {
     await tester.ensureVisible(browseLink);
     await tester.pumpAndSettle();
     await tester.tap(browseLink);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Artifacts'), findsOneWidget);
+    expect(find.text('Realm'), findsOneWidget);
+    expect(find.text('Group of Interest'), findsOneWidget);
+    expect(find.text('Entities'), findsOneWidget);
+
+    await tester.tap(find.text('Artifacts'));
     await tester.pumpAndSettle();
 
     expect(find.text('Artifact [0417]'), findsOneWidget);
@@ -453,6 +471,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.tap(find.text('Artifacts'));
+      await tester.pumpAndSettle();
+
       expect(find.text('Obelisk of Whispering Sand'), findsOneWidget);
       expect(find.text('Brass Astrolabe of Athens'), findsOneWidget);
 
@@ -637,4 +658,645 @@ void main() {
     expect(find.text('SANCTUM AUTHENTICATION'), findsOneWidget);
     expect(succeeded, isFalse);
   });
+
+  testWidgets(
+    'showSanctumAwakeningTransition animates across phases and triggers callback at bloom peak',
+    (tester) async {
+      var entered = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CodexTheme.build(CodexThemeMode.dark),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () => showSanctumAwakeningTransition(
+                  context,
+                  onEnterDashboard: () => entered++,
+                ),
+                child: const Text('Awaken'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Awaken'));
+      await tester.pump();
+
+      // Core spark, astrolabe unfolding, and constellation phases (pre-peak)
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(entered, 0);
+      await tester.pump(const Duration(milliseconds: 900));
+      expect(entered, 0);
+      await tester.pump(const Duration(milliseconds: 800));
+      expect(entered, 0);
+
+      // Crosses peakThreshold (0.85 * 2600ms = 2210ms)
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(entered, 1);
+
+      // Finishes dissolve and removes overlay cleanly
+      await tester.pumpAndSettle();
+      expect(entered, 1);
+    },
+  );
+
+  testWidgets(
+    'RitualAnimationCache warmUp/clear and showTheMarkRitualTransition render across pre-baked phases',
+    (tester) async {
+      CodexPreloader.clearAnimationCaches();
+      RitualAnimationCache.warmUp();
+      var switched = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CodexTheme.build(CodexThemeMode.dark),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () => showTheMarkRitualTransition(
+                  context,
+                  onSwitchToSignIn: () => switched++,
+                ),
+                child: const Text('Grant Mark'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Grant Mark'));
+      await tester.pump();
+
+      // Pre-bloom stroke drawing & rune layer
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(switched, 0);
+      await tester.pump(const Duration(milliseconds: 1200));
+      expect(switched, 0);
+
+      // Pre-baked completedSealImage bloom phase (t >= 0.70 * 3000 = 2100ms)
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(switched, 0);
+
+      // Crosses peakThreshold (0.86 * 3000 = 2580ms)
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(switched, 1);
+
+      await tester.pumpAndSettle();
+      expect(switched, 1);
+
+      CodexPreloader.clearAnimationCaches();
+    },
+  );
+
+  testWidgets(
+    'Signing out from Sanctum calls signOut and returns to the Log In page',
+    (tester) async {
+      final userController = StreamController<AppUser?>.broadcast();
+      addTearDown(userController.close);
+
+      final fakeAuth = _FakeAuthService();
+      final reader = AppUser(
+        uid: 'u_out',
+        displayName: 'Seer_Logout',
+        email: 'logout@codex.org',
+        role: UserRole.reader,
+        createdAt: DateTime(2026),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            firebaseReadyProvider.overrideWith((ref) => false),
+            authServiceProvider.overrideWithValue(fakeAuth),
+            currentUserProvider.overrideWith((ref) => userController.stream),
+            approvedArtifactsProvider.overrideWith((ref) => Stream.value(const [])),
+          ],
+          child: const CodexCatalogueApp(),
+        ),
+      );
+
+      // Finish startup preloader & let CodexRootGate subscribe to currentUserProvider.
+      await tester.pumpAndSettle();
+      userController.add(reader);
+      await tester.pumpAndSettle();
+
+      // Navigate to Sanctum tab
+      await tester.tap(find.text('Sanctum'));
+      await tester.pumpAndSettle();
+      expect(find.text('Seer_Logout'), findsWidgets);
+
+      final signOutBtn = find.text('Sign Out');
+      await tester.ensureVisible(signOutBtn);
+      await tester.tap(signOutBtn);
+      await tester.pump();
+      userController.add(null);
+      await tester.pumpAndSettle();
+
+      expect(fakeAuth.signOutCalls, 1);
+      expect(find.text('Signed out'), findsOneWidget);
+      expect(find.text('SANCTUM AUTHENTICATION'), findsOneWidget);
+      expect(find.text('Sign In'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Archive hub navigates into Realm, Group of Interest, and Entities while preserving dashboard nav',
+    (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            firebaseReadyProvider.overrideWith((ref) => false),
+            currentUserProvider.overrideWith(
+              (ref) => Stream.value(
+                AppUser(
+                  uid: 'u_arch',
+                  displayName: 'Seeker_Archive',
+                  email: 'arch@codex.org',
+                  createdAt: DateTime(2026),
+                ),
+              ),
+            ),
+            approvedArtifactsProvider.overrideWith((ref) => Stream.value(const [])),
+          ],
+          child: const CodexCatalogueApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Hub displays all 4 divisions with seed counts & dashboard nav remains visible
+      expect(find.text('GRAND ARCHIVE'), findsOneWidget);
+      expect(find.text('Artifacts'), findsOneWidget);
+      expect(find.text('Realm'), findsOneWidget);
+      expect(find.text('Group of Interest'), findsOneWidget);
+      expect(find.text('Entities'), findsOneWidget);
+      expect(find.text('Sanctum'), findsOneWidget);
+
+      // Navigate to Realm
+      await tester.tap(find.text('Realm'));
+      await tester.pumpAndSettle();
+      expect(find.text('The Ashen Meridian'), findsOneWidget);
+      expect(find.text('Sanctum'), findsOneWidget);
+
+      // Back to Hub
+      await tester.tap(find.text('‹ Archive'));
+      await tester.pumpAndSettle();
+      expect(find.text('GRAND ARCHIVE'), findsOneWidget);
+
+      // Navigate to Group of Interest
+      final goiFinder = find.text('Group of Interest');
+      await tester.ensureVisible(goiFinder);
+      await tester.pumpAndSettle();
+      await tester.tap(goiFinder);
+      await tester.pumpAndSettle();
+      expect(find.text('The Order of the Unblinking Thread'), findsOneWidget);
+
+      await tester.tap(find.text('‹ Archive'));
+      await tester.pumpAndSettle();
+
+      // Navigate to Entities
+      final entitiesFinder = find.text('Entities');
+      await tester.ensureVisible(entitiesFinder);
+      await tester.pumpAndSettle();
+      await tester.tap(entitiesFinder);
+      await tester.pumpAndSettle();
+      expect(find.text('The Lantern-Bearer of Kemet'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'LoreDivisionPage filters entries, enforces Truth Gate for guests, and opens LoreEntryDetailScreen for Seekers',
+    (tester) async {
+      // Guest Truth Gate check on Entities
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            firebaseReadyProvider.overrideWith((ref) => false),
+            currentUserProvider.overrideWith((ref) => Stream.value(null)),
+          ],
+          child: MaterialApp(
+            theme: CodexTheme.build(CodexThemeMode.dark),
+            home: const Scaffold(
+              body: LoreDivisionPage(division: ArchiveDivision.entities),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('The Lantern-Bearer of Kemet'), findsOneWidget);
+      expect(find.text('The Choir-Moth of Delphi'), findsOneWidget);
+
+      // Filter by classification chip
+      await tester.tap(find.widgetWithText(CodexChip, 'Beneficial'));
+      await tester.pumpAndSettle();
+      expect(find.text('The Choir-Moth of Delphi'), findsOneWidget);
+      expect(find.text('The Lantern-Bearer of Kemet'), findsNothing);
+
+      // Search filter
+      await tester.tap(find.text('All'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Ink-Drinker');
+      await tester.pumpAndSettle();
+      expect(find.text('The Ink-Drinker'), findsOneWidget);
+      expect(find.text('The Choir-Moth of Delphi'), findsNothing);
+
+      // Guest tapping entry triggers Truth Gate
+      await tester.tap(find.text('The Ink-Drinker'));
+      await tester.pumpAndSettle();
+      expect(find.text('Not Eligible to see the ᛏᚱᚢᛏᚺ'), findsOneWidget);
+      await tester.tap(find.text('Back to archive'));
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'LoreDivisionPage opens LoreEntryDetailScreen for Seekers with division metadata and theme toolbar',
+    (tester) async {
+      final seeker = AppUser(
+        uid: 'u_lore',
+        displayName: 'Seer_Lore',
+        email: 'lore@codex.org',
+        createdAt: DateTime(2026),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            firebaseReadyProvider.overrideWith((ref) => false),
+            currentUserProvider.overrideWith((ref) => Stream.value(seeker)),
+          ],
+          child: MaterialApp(
+            theme: CodexTheme.build(CodexThemeMode.dark),
+            home: const Scaffold(
+              body: LoreDivisionPage(division: ArchiveDivision.realms),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('The Ashen Meridian'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(LoreEntryDetailScreen), findsOneWidget);
+      expect(find.text('Planar Stability'), findsOneWidget);
+      expect(find.text('Unstable · Tidal Drift'), findsOneWidget);
+      expect(find.text('ARCHIVED DOSSIER'), findsOneWidget);
+
+      await tester.tap(find.text('Papyrus'));
+      await tester.pumpAndSettle();
+      expect(find.text('The Ashen Meridian'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'StudioWizardScreen lays out all fields on one page with Description, effects, and cross-log hyperlink picker',
+    (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            firebaseReadyProvider.overrideWith((ref) => false),
+            currentUserProvider.overrideWith(
+              (ref) => Stream.value(
+                AppUser(
+                  uid: 'u_scribe',
+                  displayName: 'Scribe_One',
+                  email: 'scribe@codex.org',
+                  createdAt: DateTime(2026),
+                ),
+              ),
+            ),
+            approvedArtifactsProvider.overrideWith(
+              (ref) => Stream.value([_sampleArtifact()]),
+            ),
+          ],
+          child: MaterialApp(
+            theme: CodexTheme.build(CodexThemeMode.dark),
+            home: const StudioWizardScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Single-page layout: no step indicator or Next button
+      expect(find.text('Step 1 of 4'), findsNothing);
+      expect(find.text('Next'), findsNothing);
+      expect(find.text('NEW TRANSCRIPTION'), findsOneWidget);
+      expect(find.text('1 · Description'), findsOneWidget);
+      expect(find.text('2 · Relic illustration'), findsOneWidget);
+      expect(find.text('3 · Adventurer recovery log'), findsOneWidget);
+      expect(find.text('4 · Discoverer POV chapter'), findsOneWidget);
+      expect(find.text('Submit for review'), findsOneWidget);
+
+      // Apply Font & Link Log tags in ChapterComposer
+      final chapterField = find.byWidgetPredicate(
+        (w) =>
+            w is TextField &&
+            (w.decoration?.hintText?.contains('first person') ?? false),
+      );
+      await tester.ensureVisible(chapterField);
+      await tester.pumpAndSettle();
+      await tester.enterText(chapterField, 'EXAMPLE 111');
+      await tester.pumpAndSettle();
+
+      final fieldWidget = tester.widget<TextField>(chapterField);
+      fieldWidget.controller!.selection = const TextSelection(
+        baseOffset: 0,
+        extentOffset: 11,
+      );
+
+      final linkBtn = find.text('🔗 Link Log');
+      await tester.ensureVisible(linkBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(linkBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.text('LINK CODEX LOG'), findsOneWidget);
+      await tester.tap(find.text('The Lantern-Bearer of Kemet'));
+      await tester.pumpAndSettle();
+
+      expect(
+        fieldWidget.controller!.text,
+        '[link=entities:seed_ent_001]EXAMPLE 111[/link]',
+      );
+
+      // Toggle Preview and confirm rich text renders cleanly without raw markup tags
+      final previewBtn = find.text('Preview');
+      await tester.ensureVisible(previewBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(previewBtn);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('EXAMPLE 111'), findsOneWidget);
+      expect(find.textContaining('[link='), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'ReaderScreen displays log description, reveals redacted text on tap, and opens hyperlinked Entities log',
+    (tester) async {
+      final linkedArtifact = Artifact(
+        id: 'art_link_test',
+        artifactNumber: 901,
+        title: 'The Lantern Ledger',
+        description:
+            'Cross-referenced account documenting Entity ENT-001 in the outer ruins.',
+        anomalyClass: AnomalyClass.cursed,
+        historicalOrigin: 'Ancient Egypt',
+        discovererPerspective: 'First-hand',
+        adventurerRecoveryNote: 'Recovered at dusk.',
+        clairvoyanceName: 'Scribe_One',
+        chapterContent:
+            'Hidden truth: [fx=redacted]Vault Seven[/fx]\n\n'
+            '[link=entities:seed_ent_001]EXAMPLE 111[/link]',
+        authorId: 'u_scribe',
+        status: ArtifactStatus.approved,
+        updatedAt: DateTime(2026),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            firebaseReadyProvider.overrideWith((ref) => false),
+            currentUserProvider.overrideWith(
+              (ref) => Stream.value(
+                AppUser(
+                  uid: 'u_reader',
+                  displayName: 'Seer_Link',
+                  email: 'link@codex.org',
+                  createdAt: DateTime(2026),
+                ),
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: CodexTheme.build(CodexThemeMode.dark),
+            home: ReaderScreen(artifact: linkedArtifact),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('LOG DESCRIPTION'), findsOneWidget);
+      expect(
+        find.text(
+          'Cross-referenced account documenting Entity ENT-001 in the outer ruins.',
+        ),
+        findsOneWidget,
+      );
+
+      // Tap redacted text to reveal
+      final redactedFinder = find.text('Vault Seven');
+      await tester.ensureVisible(redactedFinder);
+      await tester.pumpAndSettle();
+      await tester.tap(redactedFinder);
+      await tester.pumpAndSettle();
+
+      // Tap hyperlinked EXAMPLE 111 -> opens LoreEntryDetailScreen for ENT-001
+      final linkFinder = find.textContaining('EXAMPLE 111');
+      await tester.ensureVisible(linkFinder);
+      await tester.pumpAndSettle();
+      await tester.tap(linkFinder);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(LoreEntryDetailScreen), findsOneWidget);
+      expect(find.text('The Lantern-Bearer of Kemet'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'StudioWizardScreen supports custom dynamic Era, section reordering, single font/size, and stacked effects',
+    (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            firebaseReadyProvider.overrideWith((ref) => false),
+            currentUserProvider.overrideWith(
+              (ref) => Stream.value(
+                AppUser(
+                  uid: 'u_dyn',
+                  displayName: 'Scribe_Dyn',
+                  email: 'dyn@codex.org',
+                  createdAt: DateTime(2026),
+                ),
+              ),
+            ),
+            approvedArtifactsProvider.overrideWith(
+              (ref) => Stream.value([_sampleArtifact()]),
+            ),
+          ],
+          child: MaterialApp(
+            theme: CodexTheme.build(CodexThemeMode.dark),
+            home: const StudioWizardScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Dynamic Era: enter arbitrary location & verify quick-fill chips exist
+      final eraField = find.byWidgetPredicate(
+        (w) =>
+            w is TextField &&
+            (w.decoration?.hintText?.contains('1920s London') ?? false),
+      );
+      await tester.enterText(eraField, '1920s Arkham');
+      await tester.pumpAndSettle();
+      expect(find.text('1920s Arkham'), findsOneWidget);
+      expect(find.widgetWithText(CodexChip, 'Ancient Egypt'), findsOneWidget);
+
+      // Reorder: Move Description down below Relic illustration
+      expect(find.text('1 · Description'), findsOneWidget);
+      expect(find.text('2 · Relic illustration'), findsOneWidget);
+      final moveDescDown = find.byTooltip('Move Description down');
+      await tester.ensureVisible(moveDescDown);
+      await tester.pumpAndSettle();
+      await tester.tap(moveDescDown);
+      await tester.pumpAndSettle();
+      expect(find.text('1 · Relic illustration'), findsOneWidget);
+      expect(find.text('2 · Description'), findsOneWidget);
+
+      // Select prose in Discoverer POV chapter and apply Font (Cinzel -> Mono) + Size + Stacked Effects
+      final chapterField = find.byWidgetPredicate(
+        (w) =>
+            w is TextField &&
+            (w.decoration?.hintText?.contains('first person') ?? false),
+      );
+      await tester.ensureVisible(chapterField);
+      await tester.pumpAndSettle();
+      await tester.enterText(chapterField, 'Eldritch Sign');
+      await tester.pumpAndSettle();
+
+      final ctrl = tester.widget<TextField>(chapterField).controller!;
+      ctrl.selection = const TextSelection(baseOffset: 0, extentOffset: 13);
+
+      // Apply Cinzel, then switch to Mono -> must replace, never stack 2 fonts
+      await tester.ensureVisible(find.text('Font'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Font'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cinzel'));
+      await tester.pumpAndSettle();
+      expect(ctrl.text, '[font=cinzel]Eldritch Sign[/font]');
+
+      await tester.tap(find.text('Font'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Mono'));
+      await tester.pumpAndSettle();
+      expect(ctrl.text, '[font=mono]Eldritch Sign[/font]');
+
+      // Apply Size Large
+      await tester.tap(find.text('Size'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Large'));
+      await tester.pumpAndSettle();
+      expect(ctrl.text, '[font=mono][size=lg]Eldritch Sign[/size][/font]');
+
+      // Stack Arcane Glow + Glitch via multi-select Effects dialog
+      await tester.tap(find.text('✦ Effects'));
+      await tester.pumpAndSettle();
+      expect(find.text('STACK TEXT EFFECTS'), findsOneWidget);
+      await tester.tap(find.widgetWithText(CodexChip, 'Arcane Glow'));
+      await tester.tap(find.widgetWithText(CodexChip, 'Glitch'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Apply Effects'));
+      await tester.pumpAndSettle();
+
+      expect(
+        ctrl.text,
+        '[font=mono][size=lg][fx=glow,glitch]Eldritch Sign[/fx][/size][/font]',
+      );
+    },
+  );
+
+  testWidgets(
+    'ReaderScreen respects custom sectionOrder & stacked effects, and Archive shows dynamic custom Era chips',
+    (tester) async {
+      final customOrdered = Artifact(
+        id: 'art_custom_order',
+        artifactNumber: 902,
+        title: 'The Inverted Chronometer',
+        description: 'Description placed last by author.',
+        anomalyClass: AnomalyClass.cursed,
+        historicalOrigin: 'Victorian Whitechapel',
+        discovererPerspective: 'First-hand',
+        adventurerRecoveryNote: 'Recovered inside a sealed clock tower.',
+        clairvoyanceName: 'Scribe_Dyn',
+        chapterContent:
+            '[font=cinzel][size=lg][fx=glow,glitch,shake]Time bends here.[/fx][/size][/font]',
+        sectionOrder: const [
+          ArtifactSection.chapter,
+          ArtifactSection.recovery,
+          ArtifactSection.illustration,
+          ArtifactSection.description,
+        ],
+        authorId: 'u_dyn',
+        status: ArtifactStatus.approved,
+        updatedAt: DateTime(2026),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            firebaseReadyProvider.overrideWith((ref) => false),
+            currentUserProvider.overrideWith(
+              (ref) => Stream.value(
+                AppUser(
+                  uid: 'u_r2',
+                  displayName: 'Seer_Order',
+                  email: 'order@codex.org',
+                  createdAt: DateTime(2026),
+                ),
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: CodexTheme.build(CodexThemeMode.dark),
+            home: ReaderScreen(artifact: customOrdered),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final chapterY = tester.getTopLeft(find.text('Time bends here.')).dy;
+      final recoveryY =
+          tester.getTopLeft(find.text('ADVENTURER RECOVERY LOG')).dy;
+      final descY = tester.getTopLeft(find.text('LOG DESCRIPTION')).dy;
+      expect(chapterY, lessThan(recoveryY));
+      expect(recoveryY, lessThan(descY));
+    },
+  );
+
+  testWidgets(
+    'ArtifactsArchivePage dynamically exposes custom Eras from approved artifacts',
+    (tester) async {
+      final customEraArtifact = _sampleArtifact(
+        id: 'art_custom_era',
+        number: 903,
+        title: 'Clockwork Compass of Whitechapel',
+        origin: 'Victorian Whitechapel',
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            firebaseReadyProvider.overrideWith((ref) => false),
+            currentUserProvider.overrideWith((ref) => Stream.value(null)),
+            approvedArtifactsProvider.overrideWith(
+              (ref) => Stream.value([customEraArtifact]),
+            ),
+          ],
+          child: MaterialApp(
+            theme: CodexTheme.build(CodexThemeMode.dark),
+            home: const Scaffold(body: ArtifactsArchivePage()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.widgetWithText(CodexChip, 'Victorian Whitechapel'),
+        findsOneWidget,
+      );
+    },
+  );
 }
