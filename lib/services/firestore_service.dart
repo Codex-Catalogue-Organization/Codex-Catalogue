@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/artifact.dart';
 import '../models/lore_config.dart';
+import '../models/lore_entry.dart';
 
 class FirestoreService {
   FirestoreService({FirebaseFirestore? firestore})
@@ -54,6 +55,36 @@ class FirestoreService {
       .doc(id)
       .snapshots()
       .map((doc) => doc.exists && doc.data() != null ? Artifact.fromMap(doc.id, doc.data()!) : null);
+
+  Stream<List<LoreEntry>> watchApprovedLoreEntries(ArchiveDivision division) {
+    final collection = division.firestoreCollection;
+    if (collection == null) return Stream.value(const []);
+    return _db
+        .collection(collection)
+        .where('status', isEqualTo: ArtifactStatus.approved.firestoreValue)
+        .snapshots()
+        .map((snap) {
+          final list = snap.docs
+              .map((d) => LoreEntry.fromMap(d.id, division, d.data()))
+              .toList()
+            ..sort((a, b) => a.entryCode.compareTo(b.entryCode));
+          return list;
+        });
+  }
+
+  Stream<LoreEntry?> watchLoreEntryById(ArchiveDivision division, String id) {
+    final collection = division.firestoreCollection;
+    if (collection == null) return Stream.value(null);
+    return _db
+        .collection(collection)
+        .doc(id)
+        .snapshots()
+        .map(
+          (doc) => doc.exists && doc.data() != null
+              ? LoreEntry.fromMap(doc.id, division, doc.data()!)
+              : null,
+        );
+  }
 
   Stream<int> watchUserVote(String artifactId, String userId) => _artifacts
       .doc(artifactId)

@@ -93,5 +93,21 @@ service cloud.firestore {
         allow write: if isSignedIn() && request.auth.uid == voterId;
       }
     }
+
+    // Expanded Archive divisions: Realms, Groups of Interest, Entities
+    match /realms/{docId} {
+      allow read: if resource.data.status == 'APPROVED' || isCouncil();
+      allow write: if isCouncil();
+    }
+
+    match /groups_of_interest/{docId} {
+      allow read: if resource.data.status == 'APPROVED' || isCouncil();
+      allow write: if isCouncil();
+    }
+
+    match /entities/{docId} {
+      allow read: if resource.data.status == 'APPROVED' || isCouncil();
+      allow write: if isCouncil();
+    }
   }
 }

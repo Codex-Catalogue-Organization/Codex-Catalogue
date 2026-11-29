@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/theme/codex_theme.dart';
 import '../../core/theme/codex_tokens.dart';
 import '../../providers/codex_providers.dart';
+import '../../services/auth_service.dart';
 import '../../services/github_image_service.dart';
 import '../../widgets/codex_ambient_shell.dart';
 import '../../widgets/codex_components.dart';
@@ -10,9 +11,14 @@ import '../auth/auth_screen.dart';
 import '../council/council_screen.dart';
 
 class SanctumScreen extends ConsumerStatefulWidget {
-  const SanctumScreen({super.key, this.onShowLanding});
+  const SanctumScreen({
+    super.key,
+    this.onShowLanding,
+    this.onSignedOut,
+  });
 
   final VoidCallback? onShowLanding;
+  final VoidCallback? onSignedOut;
 
   @override
   ConsumerState<SanctumScreen> createState() => _SanctumScreenState();
@@ -24,6 +30,7 @@ class _SanctumScreenState extends ConsumerState<SanctumScreen> {
   final _branchCtrl = TextEditingController(text: 'main');
   final _patCtrl = TextEditingController();
   bool _loadedGithub = false;
+  bool _signingOut = false;
 
   @override
   void dispose() {
@@ -57,14 +64,45 @@ class _SanctumScreenState extends ConsumerState<SanctumScreen> {
     if (mounted) showCodexToast(context, 'GitHub asset config saved');
   }
 
+  Future<void> _handleSignOut() async {
+    if (_signingOut) return;
+    setState(() => _signingOut = true);
+    try {
+      await ref.read(authServiceProvider).signOut();
+      ref.invalidate(currentUserProvider);
+      ref.invalidate(authorSubmissionsProvider);
+      ref.invalidate(pendingArtifactsProvider);
+      if (!mounted) return;
+      _loadedGithub = false;
+      _ownerCtrl.clear();
+      _repoCtrl.clear();
+      _branchCtrl.text = 'main';
+      _patCtrl.clear();
+      showCodexToast(context, 'Signed out');
+      (widget.onSignedOut ?? widget.onShowLanding)?.call();
+    } catch (e) {
+      if (!mounted) return;
+      showCodexToast(context, AuthService.formatAuthError(e));
+    } finally {
+      if (mounted) setState(() => _signingOut = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.codex;
-    final user = ref.watch(currentUserProvider).valueOrNull;
+    final userAsync = ref.watch(currentUserProvider);
+    final user = userAsync.hasError ? null : userAsync.valueOrNull;
     final themeMode = ref.watch(globalThemeModeProvider);
 
     if (user != null && user.role.isCouncil) {
       _loadGithubConfig();
+    } else if (user == null && _loadedGithub) {
+      _loadedGithub = false;
+      _ownerCtrl.clear();
+      _repoCtrl.clear();
+      _branchCtrl.text = 'main';
+      _patCtrl.clear();
     }
 
     return SingleChildScrollView(
@@ -277,20 +315,27 @@ class _SanctumScreenState extends ConsumerState<SanctumScreen> {
             CodexButton(
               label: 'Sign Up / Sign In',
               onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(
-                  builder: (_) => const AuthScreen(initialSignUp: true),
+                PageRouteBuilder<void>(
+                  transitionDuration: const Duration(milliseconds: 220),
+                  reverseTransitionDuration: const Duration(milliseconds: 80),
+                  pageBuilder: (_, _, _) => const AuthScreen(initialSignUp: true),
+                  transitionsBuilder: (_, animation, _, child) =>
+                      FadeTransition(
+                        opacity: CurvedAnimation(
+                          parent: animation,
+                          curve: Curves.easeOutCubic,
+                        ),
+                        child: child,
+                      ),
                 ),
               ),
             ),
           ] else ...[
             CodexButton(
-              label: 'Sign Out',
+              label: _signingOut ? 'Signing Out...' : 'Sign Out',
               filled: false,
               mutedOutline: true,
-              onTap: () async {
-                await ref.read(authServiceProvider).signOut();
-                if (context.mounted) showCodexToast(context, 'Signed out');
-              },
+              onTap: _signingOut ? null : _handleSignOut,
             ),
           ],
           if (widget.onShowLanding != null) ...[

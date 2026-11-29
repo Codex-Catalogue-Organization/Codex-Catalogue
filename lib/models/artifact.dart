@@ -1,6 +1,48 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../core/theme/codex_tokens.dart';
 
+enum ArtifactSection {
+  description('description', 'Description'),
+  illustration('illustration', 'Relic illustration'),
+  recovery('recovery', 'Adventurer recovery log'),
+  chapter('chapter', 'Discoverer POV chapter');
+
+  const ArtifactSection(this.key, this.label);
+  final String key;
+  final String label;
+
+  static ArtifactSection? fromKey(String? raw) {
+    final normalized = raw?.trim().toLowerCase();
+    for (final s in values) {
+      if (s.key == normalized) return s;
+    }
+    return null;
+  }
+
+  static List<ArtifactSection> normalizeOrder(List<dynamic>? raw) {
+    final ordered = <ArtifactSection>[];
+    if (raw != null) {
+      for (final item in raw) {
+        final parsed = fromKey(item?.toString());
+        if (parsed != null && !ordered.contains(parsed)) {
+          ordered.add(parsed);
+        }
+      }
+    }
+    for (final fallback in kDefaultArtifactSectionOrder) {
+      if (!ordered.contains(fallback)) ordered.add(fallback);
+    }
+    return List.unmodifiable(ordered);
+  }
+}
+
+const kDefaultArtifactSectionOrder = <ArtifactSection>[
+  ArtifactSection.description,
+  ArtifactSection.illustration,
+  ArtifactSection.recovery,
+  ArtifactSection.chapter,
+];
+
 enum ArtifactStatus {
   draft('DRAFT', 'Draft'),
   pending('PENDING', 'Pending review'),
@@ -38,6 +80,7 @@ class Artifact {
     required this.id,
     this.artifactNumber,
     required this.title,
+    this.description = '',
     required this.anomalyClass,
     this.anomalyScope = 'Mortal / Localized',
     required this.historicalOrigin,
@@ -47,6 +90,7 @@ class Artifact {
     required this.chapterContent,
     this.imageUrls = const [],
     this.stagedImageBase64,
+    this.sectionOrder = kDefaultArtifactSectionOrder,
     required this.authorId,
     this.status = ArtifactStatus.pending,
     this.visibility = ArtifactVisibility.public,
@@ -60,6 +104,7 @@ class Artifact {
   final String id;
   final int? artifactNumber;
   final String title;
+  final String description;
   final AnomalyClass anomalyClass;
   final String anomalyScope;
   final String historicalOrigin;
@@ -69,6 +114,7 @@ class Artifact {
   final String chapterContent;
   final List<String> imageUrls;
   final String? stagedImageBase64;
+  final List<ArtifactSection> sectionOrder;
   final String authorId;
   final ArtifactStatus status;
   final ArtifactVisibility visibility;
@@ -109,6 +155,7 @@ class Artifact {
     String? id,
     int? artifactNumber,
     String? title,
+    String? description,
     AnomalyClass? anomalyClass,
     String? anomalyScope,
     String? historicalOrigin,
@@ -119,6 +166,7 @@ class Artifact {
     List<String>? imageUrls,
     String? stagedImageBase64,
     bool clearStagedImage = false,
+    List<ArtifactSection>? sectionOrder,
     String? authorId,
     ArtifactStatus? status,
     ArtifactVisibility? visibility,
@@ -131,6 +179,7 @@ class Artifact {
     id: id ?? this.id,
     artifactNumber: artifactNumber ?? this.artifactNumber,
     title: title ?? this.title,
+    description: description ?? this.description,
     anomalyClass: anomalyClass ?? this.anomalyClass,
     anomalyScope: anomalyScope ?? this.anomalyScope,
     historicalOrigin: historicalOrigin ?? this.historicalOrigin,
@@ -142,6 +191,7 @@ class Artifact {
     imageUrls: imageUrls ?? this.imageUrls,
     stagedImageBase64:
         clearStagedImage ? null : (stagedImageBase64 ?? this.stagedImageBase64),
+    sectionOrder: sectionOrder ?? this.sectionOrder,
     authorId: authorId ?? this.authorId,
     status: status ?? this.status,
     visibility: visibility ?? this.visibility,
@@ -155,6 +205,7 @@ class Artifact {
   Map<String, dynamic> toMap() => {
     'artifactNumber': artifactNumber,
     'title': title,
+    'description': description,
     'formattedLabel': formattedLabel,
     'anomalyClass': anomalyClass.label,
     'anomalyScope': anomalyScope,
@@ -165,6 +216,7 @@ class Artifact {
     'chapterContent': chapterContent,
     'imageUrls': imageUrls,
     'stagedImageBase64': stagedImageBase64,
+    'sectionOrder': sectionOrder.map((s) => s.key).toList(),
     'authorId': authorId,
     'status': status.firestoreValue,
     'visibility':
@@ -196,6 +248,7 @@ class Artifact {
       id: id,
       artifactNumber: (map['artifactNumber'] as num?)?.toInt(),
       title: (map['title'] as String?) ?? 'Untitled Artifact',
+      description: (map['description'] as String?) ?? '',
       anomalyClass: AnomalyClass.fromString(map['anomalyClass'] as String?),
       anomalyScope: (map['anomalyScope'] as String?) ?? 'Mortal / Localized',
       historicalOrigin: (map['historicalOrigin'] as String?) ?? 'Unknown Era',
@@ -212,6 +265,9 @@ class Artifact {
               .toList() ??
           const [],
       stagedImageBase64: map['stagedImageBase64'] as String?,
+      sectionOrder: ArtifactSection.normalizeOrder(
+        map['sectionOrder'] as List<dynamic>?,
+      ),
       authorId: (map['authorId'] as String?) ?? '',
       status: ArtifactStatus.fromString(map['status'] as String?),
       visibility: ArtifactVisibility.fromString(map['visibility'] as String?),

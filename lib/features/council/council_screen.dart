@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/markup/codex_markup.dart';
 import '../../core/theme/codex_theme.dart';
 import '../../core/theme/codex_tokens.dart';
 import '../../models/artifact.dart';
@@ -214,6 +215,27 @@ class _CouncilScreenState extends ConsumerState<CouncilScreen> {
                                               crossAxisAlignment:
                                                   CrossAxisAlignment.start,
                                               children: [
+                                                if (art.description
+                                                    .trim()
+                                                    .isNotEmpty) ...[
+                                                  Text(
+                                                    'Description',
+                                                    style: CodexTypography.chip(
+                                                      p.textMuted,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(height: 4),
+                                                  Text(
+                                                    art.description.trim(),
+                                                    maxLines: 3,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: CodexTypography.body(
+                                                      p.textMuted,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(height: 8),
+                                                ],
                                                 Text(
                                                   'Text',
                                                   style: CodexTypography.chip(
@@ -222,7 +244,9 @@ class _CouncilScreenState extends ConsumerState<CouncilScreen> {
                                                 ),
                                                 const SizedBox(height: 4),
                                                 Text(
-                                                  art.chapterContent,
+                                                  CodexMarkup.stripTags(
+                                                    art.chapterContent,
+                                                  ),
                                                   maxLines: 5,
                                                   overflow:
                                                       TextOverflow.ellipsis,

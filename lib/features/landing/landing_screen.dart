@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/theme/codex_theme.dart';
@@ -143,12 +144,9 @@ class _LandingScreenState extends State<LandingScreen>
             ),
           ),
           Positioned.fill(
-            child: AnimatedBuilder(
+            child: EtherealMistOverlay(
               animation: _atmosphere.controller,
-              builder: (_, _) => EtherealMistOverlay(
-                animation: _atmosphere.controller,
-                seed: _atmosphere.cycleSeed,
-              ),
+              seedListenable: _atmosphere.seed,
             ),
           ),
           FloatingRunesOverlay(
@@ -254,13 +252,10 @@ class _LandingScreenState extends State<LandingScreen>
             ),
           ),
           Positioned.fill(
-            child: AnimatedBuilder(
+            child: EtherealMistOverlay(
               animation: _atmosphere.controller,
-              builder: (_, _) => EtherealMistOverlay(
-                animation: _atmosphere.controller,
-                seed: _atmosphere.cycleSeed,
-                foreground: true,
-              ),
+              seedListenable: _atmosphere.seed,
+              foreground: true,
             ),
           ),
         ],
@@ -409,7 +404,7 @@ class _ArcaneLavaTitleState extends State<_ArcaneLavaTitle>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
   final math.Random _rng = math.Random();
-  List<_LavaBlob> _blobs = const [];
+  final ValueNotifier<List<_LavaBlob>> _blobsNotifier = ValueNotifier(const []);
   Timer? _initialTimer;
   Timer? _periodicTimer;
   bool _disableAnimations = false;
@@ -436,25 +431,23 @@ class _ArcaneLavaTitleState extends State<_ArcaneLavaTitle>
 
   void _triggerLavaGlow() {
     if (!mounted || _disableAnimations || _controller.isAnimating) return;
-    setState(() {
-      _blobs = List.generate(4, (i) {
-        final leftToRight = _rng.nextBool();
-        final x0 = leftToRight
-            ? 0.08 + _rng.nextDouble() * 0.35
-            : 0.57 + _rng.nextDouble() * 0.35;
-        final x1 = leftToRight
-            ? 0.55 + _rng.nextDouble() * 0.40
-            : 0.05 + _rng.nextDouble() * 0.40;
-        return _LavaBlob(
-          x0: x0,
-          y0: 0.15 + _rng.nextDouble() * 0.70,
-          dx: x1 - x0,
-          dy: (_rng.nextDouble() - 0.5) * 0.65,
-          radius: 36.0 + _rng.nextDouble() * 34.0,
-          phase: _rng.nextDouble() * math.pi * 2,
-          isIvory: i.isOdd,
-        );
-      });
+    _blobsNotifier.value = List.generate(4, (i) {
+      final leftToRight = _rng.nextBool();
+      final x0 = leftToRight
+          ? 0.08 + _rng.nextDouble() * 0.35
+          : 0.57 + _rng.nextDouble() * 0.35;
+      final x1 = leftToRight
+          ? 0.55 + _rng.nextDouble() * 0.40
+          : 0.05 + _rng.nextDouble() * 0.40;
+      return _LavaBlob(
+        x0: x0,
+        y0: 0.15 + _rng.nextDouble() * 0.70,
+        dx: x1 - x0,
+        dy: (_rng.nextDouble() - 0.5) * 0.65,
+        radius: 36.0 + _rng.nextDouble() * 34.0,
+        phase: _rng.nextDouble() * math.pi * 2,
+        isIvory: i.isOdd,
+      );
     });
     _controller.forward(from: 0);
   }
@@ -463,6 +456,7 @@ class _ArcaneLavaTitleState extends State<_ArcaneLavaTitle>
   void dispose() {
     _initialTimer?.cancel();
     _periodicTimer?.cancel();
+    _blobsNotifier.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -472,7 +466,7 @@ class _ArcaneLavaTitleState extends State<_ArcaneLavaTitle>
     return RepaintBoundary(
       child: _LavaGlowMask(
         progress: _controller,
-        blobs: _blobs,
+        blobsListenable: _blobsNotifier,
         child: Text(
           widget.text,
           textAlign: TextAlign.center,
@@ -513,16 +507,16 @@ class _LavaBlob {
 class _LavaGlowMask extends SingleChildRenderObjectWidget {
   const _LavaGlowMask({
     required this.progress,
-    required this.blobs,
+    required this.blobsListenable,
     required super.child,
   });
 
   final Animation<double> progress;
-  final List<_LavaBlob> blobs;
+  final ValueListenable<List<_LavaBlob>> blobsListenable;
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _RenderLavaGlowMask(progress, blobs);
+      _RenderLavaGlowMask(progress, blobsListenable);
 
   @override
   void updateRenderObject(
@@ -531,15 +525,20 @@ class _LavaGlowMask extends SingleChildRenderObjectWidget {
   ) {
     renderObject
       ..progress = progress
-      ..blobs = blobs;
+      ..blobsListenable = blobsListenable;
   }
 }
 
 class _RenderLavaGlowMask extends RenderProxyBox {
-  _RenderLavaGlowMask(this._progress, this._blobs);
+  _RenderLavaGlowMask(this._progress, this._blobsListenable);
+
+  static const _stops = [0.0, 0.38, 0.72, 1.0];
+  static final Paint _layerPaint = Paint();
+  final Paint _blobPaint = Paint()..blendMode = BlendMode.srcATop;
+  final List<Color> _colorScratch = List<Color>.filled(4, Colors.transparent);
 
   Animation<double> _progress;
-  List<_LavaBlob> _blobs;
+  ValueListenable<List<_LavaBlob>> _blobsListenable;
 
   set progress(Animation<double> value) {
     if (_progress == value) return;
@@ -549,9 +548,11 @@ class _RenderLavaGlowMask extends RenderProxyBox {
     markNeedsPaint();
   }
 
-  set blobs(List<_LavaBlob> value) {
-    if (_blobs == value) return;
-    _blobs = value;
+  set blobsListenable(ValueListenable<List<_LavaBlob>> value) {
+    if (_blobsListenable == value) return;
+    if (attached) _blobsListenable.removeListener(markNeedsPaint);
+    _blobsListenable = value;
+    if (attached) _blobsListenable.addListener(markNeedsPaint);
     markNeedsPaint();
   }
 
@@ -559,11 +560,13 @@ class _RenderLavaGlowMask extends RenderProxyBox {
   void attach(PipelineOwner owner) {
     super.attach(owner);
     _progress.addListener(markNeedsPaint);
+    _blobsListenable.addListener(markNeedsPaint);
   }
 
   @override
   void detach() {
     _progress.removeListener(markNeedsPaint);
+    _blobsListenable.removeListener(markNeedsPaint);
     super.detach();
   }
 
@@ -573,51 +576,46 @@ class _RenderLavaGlowMask extends RenderProxyBox {
     if (child == null) return;
 
     final t = _progress.value;
-    if (t <= 0 || t >= 1 || _blobs.isEmpty || size.isEmpty) {
+    final blobs = _blobsListenable.value;
+    if (t <= 0 || t >= 1 || blobs.isEmpty || size.isEmpty) {
       context.paintChild(child, offset);
       return;
     }
 
     final envelope = math.pow(math.sin(t * math.pi), 0.65).toDouble();
+    final twoPiT = t * math.pi * 2;
+    final threePiT = t * math.pi * 3;
     final canvas = context.canvas;
-    canvas.saveLayer(offset & size, Paint());
+    canvas.saveLayer(offset & size, _layerPaint);
     context.paintChild(child, offset);
 
-    final blobPaint = Paint()..blendMode = BlendMode.srcATop;
-    for (final b in _blobs) {
+    for (final b in blobs) {
       final cx =
           offset.dx +
-          size.width *
-              (b.x0 + b.dx * t + 0.05 * math.sin(t * math.pi * 2 + b.phase));
+          size.width * (b.x0 + b.dx * t + 0.05 * math.sin(twoPiT + b.phase));
       final cy =
           offset.dy +
-          size.height *
-              (b.y0 + b.dy * t + 0.22 * math.cos(t * math.pi * 2 + b.phase));
-      final radius =
-          b.radius * (0.85 + 0.28 * math.sin(t * math.pi * 3 + b.phase));
+          size.height * (b.y0 + b.dy * t + 0.22 * math.cos(twoPiT + b.phase));
+      final radius = b.radius * (0.85 + 0.28 * math.sin(threePiT + b.phase));
       final center = Offset(cx, cy);
 
-      final colors = b.isIvory
-          ? [
-              Colors.white.withValues(alpha: 0.96 * envelope),
-              const Color(0xFFFFF1B8).withValues(alpha: 0.85 * envelope),
-              const Color(0xFFFFD873).withValues(alpha: 0.35 * envelope),
-              Colors.transparent,
-            ]
-          : [
-              const Color(0xFFF3E2FF).withValues(alpha: 0.96 * envelope),
-              const Color(0xFFC582FF).withValues(alpha: 0.88 * envelope),
-              const Color(0xFF964BFF).withValues(alpha: 0.38 * envelope),
-              Colors.transparent,
-            ];
+      if (b.isIvory) {
+        _colorScratch[0] = Colors.white.withValues(alpha: 0.96 * envelope);
+        _colorScratch[1] = const Color(0xFFFFF1B8).withValues(alpha: 0.85 * envelope);
+        _colorScratch[2] = const Color(0xFFFFD873).withValues(alpha: 0.35 * envelope);
+      } else {
+        _colorScratch[0] = const Color(0xFFF3E2FF).withValues(alpha: 0.96 * envelope);
+        _colorScratch[1] = const Color(0xFFC582FF).withValues(alpha: 0.88 * envelope);
+        _colorScratch[2] = const Color(0xFF964BFF).withValues(alpha: 0.38 * envelope);
+      }
 
-      blobPaint.shader = ui.Gradient.radial(
+      _blobPaint.shader = ui.Gradient.radial(
         center,
         radius,
-        colors,
-        const [0.0, 0.38, 0.72, 1.0],
+        _colorScratch,
+        _stops,
       );
-      canvas.drawCircle(center, radius, blobPaint);
+      canvas.drawCircle(center, radius, _blobPaint);
     }
 
     canvas.restore();

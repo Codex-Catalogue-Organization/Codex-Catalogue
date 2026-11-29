@@ -1,6 +1,7 @@
 import 'package:firebase_core/firebase_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'core/startup/codex_preloader.dart';
 import 'core/theme/codex_theme.dart';
 import 'core/theme/codex_tokens.dart';
 import 'features/archive/archive_screen.dart';
@@ -63,26 +64,82 @@ class _CodexRootGateState extends ConsumerState<CodexRootGate> {
     (glyph: '☥', label: 'Sanctum'),
   ];
 
+  bool _startupReady = false;
+  bool _preloadStarted = false;
+  double _preloadProgress = 0.0;
+  String _preloadLabel = 'Awakening Codex Catalogue...';
   bool _showLanding = true;
   int _tabIndex = 0;
+  bool _authRouteOpen = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_preloadStarted) return;
+    _preloadStarted = true;
+    _runStartupPreload();
+  }
+
+  @override
+  void reassemble() {
+    super.reassemble();
+    CodexPreloader.clearAnimationCaches();
+  }
+
+  Future<void> _runStartupPreload() async {
+    await CodexPreloader.run(
+      context,
+      ref,
+      onProgress: (progress, label) {
+        if (!mounted) return;
+        setState(() {
+          _preloadProgress = progress;
+          _preloadLabel = label;
+        });
+      },
+    );
+    if (!mounted) return;
+    setState(() => _startupReady = true);
+  }
 
   void _openAuth(bool signUp) {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => AuthScreen(
-          initialSignUp: signUp,
-          onSuccess: () {
-            Navigator.of(context).pop();
-            setState(() => _showLanding = false);
-          },
-        ),
-      ),
-    );
+    if (_authRouteOpen) return;
+    _authRouteOpen = true;
+    Navigator.of(context)
+        .push(
+          PageRouteBuilder<void>(
+            transitionDuration: const Duration(milliseconds: 220),
+            reverseTransitionDuration: const Duration(milliseconds: 80),
+            pageBuilder: (_, _, _) => AuthScreen(
+              initialSignUp: signUp,
+              onSuccess: () {
+                Navigator.of(context).pop();
+                setState(() => _showLanding = false);
+              },
+            ),
+            transitionsBuilder: (_, animation, _, child) => FadeTransition(
+              opacity: CurvedAnimation(
+                parent: animation,
+                curve: Curves.easeOutCubic,
+              ),
+              child: child,
+            ),
+          ),
+        )
+        .whenComplete(() => _authRouteOpen = false);
   }
 
   @override
   Widget build(BuildContext context) {
-    final user = ref.watch(currentUserProvider).valueOrNull;
+    if (!_startupReady) {
+      return _StartupPreloadVeil(
+        progress: _preloadProgress,
+        label: _preloadLabel,
+      );
+    }
+
+    final userAsync = ref.watch(currentUserProvider);
+    final user = userAsync.hasError ? null : userAsync.valueOrNull;
 
     if (user == null && _showLanding) {
       return LandingScreen(
@@ -100,7 +157,18 @@ class _CodexRootGateState extends ConsumerState<CodexRootGate> {
       ArchiveScreen(onShowLanding: () => setState(() => _showLanding = true)),
       VaultScreen(onBrowseArchive: () => setState(() => _tabIndex = 0)),
       const TranscribeScreen(),
-      SanctumScreen(onShowLanding: () => setState(() => _showLanding = true)),
+      SanctumScreen(
+        onShowLanding: () => setState(() => _showLanding = true),
+        onSignedOut: () {
+          setState(() {
+            _showLanding = true;
+            _tabIndex = 0;
+          });
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _openAuth(false);
+          });
+        },
+      ),
     ];
 
     return LayoutBuilder(
@@ -143,6 +211,78 @@ class _CodexRootGateState extends ConsumerState<CodexRootGate> {
                 ),
         );
       },
+    );
+  }
+}
+
+class _StartupPreloadVeil extends StatelessWidget {
+  const _StartupPreloadVeil({required this.progress, required this.label});
+
+  final double progress;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.codex;
+    final violet = AnomalyClass.cursed.color;
+    return Scaffold(
+      backgroundColor: const Color(0xFF09060E),
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 28),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 320),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Image.asset(
+                  'assets/images/codexlogo.png',
+                  width: 88,
+                  height: 88,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, _, _) =>
+                      Icon(Icons.auto_stories, size: 52, color: p.accent),
+                ),
+                const SizedBox(height: 18),
+                Text(
+                  'CODEX CATALOGUE',
+                  textAlign: TextAlign.center,
+                  style: CodexTypography.screenTitle(
+                    p.textPrimary,
+                  ).copyWith(fontSize: 20, letterSpacing: 2.2),
+                ),
+                const SizedBox(height: 18),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: Container(
+                    height: 4,
+                    color: violet.withValues(alpha: 0.22),
+                    alignment: Alignment.centerLeft,
+                    child: AnimatedFractionallySizedBox(
+                      duration: const Duration(milliseconds: 160),
+                      curve: Curves.easeOutCubic,
+                      widthFactor: progress.clamp(0.05, 1.0),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [violet, p.accent],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  label,
+                  textAlign: TextAlign.center,
+                  style: CodexTypography.metadata(p.textMuted),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

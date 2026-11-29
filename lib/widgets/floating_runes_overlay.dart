@@ -148,9 +148,10 @@ class _FloatingRunesOverlayState extends State<FloatingRunesOverlay>
       final angle = _rng.nextDouble() * math.pi * 2;
       final baseSpeed = 14.0 + _rng.nextDouble() * 18.0;
 
+      final isGold = _rng.nextBool();
       _particles.add(
         _RuneParticle(
-          rune: rune,
+          painters: _paintersFor(rune, isGold),
           x: x,
           y: y,
           baseVx: math.cos(angle) * baseSpeed * 0.75,
@@ -160,7 +161,7 @@ class _FloatingRunesOverlayState extends State<FloatingRunesOverlay>
           rotation: (_rng.nextDouble() - 0.5) * 0.45,
           angularVel: (_rng.nextDouble() - 0.5) * 0.35,
           scale: 0.78 + _rng.nextDouble() * 0.48,
-          isGold: _rng.nextBool(),
+          isGold: isGold,
           startFrac: (i / math.max(count, 1)) * 0.28,
           lifeFrac: 0.62 + _rng.nextDouble() * 0.32,
           swayPhase: _rng.nextDouble() * math.pi * 2,
@@ -302,7 +303,6 @@ class _FloatingRunesOverlayState extends State<FloatingRunesOverlay>
                 painter: _FloatingRunesPainter(
                   progress: _controller,
                   particles: _particles,
-                  paintersFor: _paintersFor,
                   goldColor: gold,
                   violetColor: violet,
                   maxOpacity: widget.maxOpacity,
@@ -334,7 +334,7 @@ class _FloatingRunesOverlayState extends State<FloatingRunesOverlay>
 
 class _RuneParticle {
   _RuneParticle({
-    required this.rune,
+    required this.painters,
     required this.x,
     required this.y,
     required this.baseVx,
@@ -350,7 +350,7 @@ class _RuneParticle {
     required this.swayPhase,
   });
 
-  final String rune;
+  final List<TextPainter> painters;
   double x;
   double y;
   double baseVx;
@@ -368,97 +368,164 @@ class _RuneParticle {
   double hitCooldown = 0;
 }
 
+/// Caches pre-baked 96x96 radial aura sprites per particle color so rune
+/// bursts render without allocating radial shaders per particle per frame.
+abstract final class RuneAuraSpriteCache {
+  static const _dim = 96;
+  static const _stops = [0.0, 0.28, 0.62, 1.0];
+  static final Map<int, ui.Image> _sprites = {};
+
+  static ui.Image spriteFor(Color color) {
+    return _sprites.putIfAbsent(color.toARGB32(), () => _bakeSprite(color));
+  }
+
+  static void warmUp(Color goldColor, Color violetColor) {
+    spriteFor(goldColor);
+    spriteFor(violetColor);
+  }
+
+  static void clear() {
+    for (final img in _sprites.values) {
+      img.dispose();
+    }
+    _sprites.clear();
+  }
+
+  static ui.Image _bakeSprite(Color color) {
+    const half = _dim * 0.5;
+    final brightCore = Color.lerp(color, Colors.white, 0.45)!;
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    final paint = Paint()
+      ..shader = ui.Gradient.radial(
+        const Offset(half, half),
+        half,
+        [
+          brightCore.withValues(alpha: 0.65),
+          color.withValues(alpha: 0.45),
+          color.withValues(alpha: 0.14),
+          Colors.transparent,
+        ],
+        _stops,
+      );
+    canvas.drawCircle(const Offset(half, half), half, paint);
+    final picture = recorder.endRecording();
+    final image = picture.toImageSync(_dim, _dim);
+    picture.dispose();
+    return image;
+  }
+}
+
 class _FloatingRunesPainter extends CustomPainter {
   _FloatingRunesPainter({
     required this.progress,
     required this.particles,
-    required this.paintersFor,
     required this.goldColor,
     required this.violetColor,
     required this.maxOpacity,
     required this.burstCounter,
-  }) : super(repaint: progress);
+  }) : _goldBright = Color.lerp(goldColor, Colors.white, 0.45)!,
+       _violetBright = Color.lerp(violetColor, Colors.white, 0.45)!,
+       _goldAura = RuneAuraSpriteCache.spriteFor(goldColor),
+       _violetAura = RuneAuraSpriteCache.spriteFor(violetColor),
+       super(repaint: progress);
 
   final Animation<double> progress;
   final List<_RuneParticle> particles;
-  final List<TextPainter> Function(String rune, bool isGold) paintersFor;
   final Color goldColor;
   final Color violetColor;
   final double maxOpacity;
   final int burstCounter;
+
+  final Color _goldBright;
+  final Color _violetBright;
+  final ui.Image _goldAura;
+  final ui.Image _violetAura;
+  final Paint _auraSpritePaint = Paint()..filterQuality = FilterQuality.low;
+  final Paint _auraPaint = Paint()..style = PaintingStyle.fill;
+  final Paint _rayPaint = Paint()..style = PaintingStyle.fill;
+  final Paint _sparkPaint = Paint()..style = PaintingStyle.fill;
+
+  static const _auraSrc = Rect.fromLTWH(0, 0, 96, 96);
+  static const _shockStops = [0.55, 0.78, 0.90, 1.0];
+
+  // Prebuilt normalized 4-axis tapered star rays (2 primary + 2 diagonal)
+  // so every particle draws 4 rays in 1 path call with zero gradient allocations.
+  static final Path _unitStarRaysPath = _buildUnitStarRaysPath();
+
+  static Path _buildUnitStarRaysPath() {
+    final path = Path();
+    for (var i = 0; i < 4; i++) {
+      final angle = i * (math.pi / 4);
+      final isPrimary = i.isEven;
+      final len = isPrimary ? 1.0 : 0.68;
+      final halfW = isPrimary ? 0.042 : 0.028;
+      final ca = math.cos(angle);
+      final sa = math.sin(angle);
+      final nx = -sa * halfW;
+      final ny = ca * halfW;
+      path
+        ..moveTo(ca * len, sa * len)
+        ..lineTo(nx, ny)
+        ..lineTo(-ca * len, -sa * len)
+        ..lineTo(-nx, -ny)
+        ..close();
+    }
+    return path;
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
     final globalT = progress.value;
     if (globalT <= 0 || globalT >= 1 || particles.isEmpty) return;
 
-    final auraPaint = Paint()..style = PaintingStyle.fill;
-    final rayPaint = Paint()..style = PaintingStyle.stroke;
-    final sparkPaint = Paint()..style = PaintingStyle.fill;
+    final sixPiT = globalT * math.pi * 6;
 
     for (final p in particles) {
       final localT = (globalT - p.startFrac) / p.lifeFrac;
       if (localT <= 0 || localT >= 1) continue;
 
       final envelope = math.sin(localT * math.pi).clamp(0.0, 1.0);
-      final pulse = 1.0 + 0.14 * math.sin(globalT * math.pi * 6 + p.swayPhase);
+      final pulse = 1.0 + 0.14 * math.sin(sixPiT + p.swayPhase);
       final alpha = (maxOpacity * envelope + p.hitFlash * 0.48).clamp(0.0, 1.0);
-      final buckets = paintersFor(p.rune, p.isGold);
+      final buckets = p.painters;
       final bucketIdx = (alpha * (buckets.length - 1)).round().clamp(
         0,
         buckets.length - 1,
       );
       final tp = buckets[bucketIdx];
       final color = p.isGold ? goldColor : violetColor;
-      final brightCore = Color.lerp(color, Colors.white, 0.45)!;
+      final brightCore = p.isGold ? _goldBright : _violetBright;
       final center = Offset(p.x, p.y);
 
-      // 1. Multi-stop radiating aura (soft outer corona + luminous core)
+      // 1. Pre-baked radiating aura sprite (zero shader allocations)
       final auraRadius = (34.0 * p.scale) * pulse + p.hitFlash * 22.0;
       final coreAlpha = (0.34 * envelope + 0.42 * p.hitFlash).clamp(0.0, 0.85);
-      auraPaint.shader = ui.Gradient.radial(
-        center,
-        auraRadius,
-        [
-          brightCore.withValues(alpha: coreAlpha * 0.65),
-          color.withValues(alpha: coreAlpha * 0.45),
-          color.withValues(alpha: coreAlpha * 0.14),
-          Colors.transparent,
-        ],
-        const [0.0, 0.28, 0.62, 1.0],
+      _auraSpritePaint.color = Color.fromRGBO(255, 255, 255, coreAlpha);
+      canvas.drawImageRect(
+        p.isGold ? _goldAura : _violetAura,
+        _auraSrc,
+        Rect.fromCircle(center: center, radius: auraRadius),
+        _auraSpritePaint,
       );
-      canvas.drawCircle(center, auraRadius, auraPaint);
 
-      // 2. Radiating arcane star rays around the rune
+      // 2. Tapered arcane star rays (1 drawPath call, zero shader allocations)
       final rayLength = (22.0 * p.scale) * pulse + p.hitFlash * 14.0;
       final rayAlpha = (0.28 * envelope + 0.45 * p.hitFlash).clamp(0.0, 0.8);
-      for (var rIdx = 0; rIdx < 4; rIdx++) {
-        final angle = p.rotation * 0.7 + rIdx * (math.pi / 4);
-        final isPrimary = rIdx.isEven;
-        final len = isPrimary ? rayLength : rayLength * 0.68;
-        final dx = math.cos(angle) * len;
-        final dy = math.sin(angle) * len;
-        final p1 = Offset(p.x - dx, p.y - dy);
-        final p2 = Offset(p.x + dx, p.y + dy);
-        rayPaint
-          ..strokeWidth = (isPrimary ? 1.4 : 0.9) + p.hitFlash * 0.8
-          ..shader = ui.Gradient.linear(
-            p1,
-            p2,
-            [
-              Colors.transparent,
-              brightCore.withValues(alpha: rayAlpha),
-              Colors.transparent,
-            ],
-            const [0.0, 0.5, 1.0],
-          );
-        canvas.drawLine(p1, p2, rayPaint);
+      if (rayAlpha > 0.01) {
+        _rayPaint.color = brightCore.withValues(alpha: rayAlpha * 0.82);
+        canvas.save();
+        canvas.translate(p.x, p.y);
+        canvas.rotate(p.rotation * 0.7);
+        canvas.scale(rayLength);
+        canvas.drawPath(_unitStarRaysPath, _rayPaint);
+        canvas.restore();
       }
 
       // 3. Expanding impact aura + radial sparks when pressed or dragged
       if (p.hitFlash > 0.02) {
         final shockRadius = 16.0 + (1.0 - p.hitFlash) * 34.0;
-        auraPaint.shader = ui.Gradient.radial(
+        _auraPaint.shader = ui.Gradient.radial(
           center,
           shockRadius + 8,
           [
@@ -467,19 +534,20 @@ class _FloatingRunesPainter extends CustomPainter {
             color.withValues(alpha: p.hitFlash * 0.22),
             Colors.transparent,
           ],
-          const [0.55, 0.78, 0.90, 1.0],
+          _shockStops,
         );
-        canvas.drawCircle(center, shockRadius + 8, auraPaint);
+        canvas.drawCircle(center, shockRadius + 8, _auraPaint);
 
+        final dist = 10.0 + (1.0 - p.hitFlash) * 32.0;
+        final sparkR = 1.6 * p.hitFlash + 0.6;
+        _sparkPaint.color = brightCore.withValues(alpha: p.hitFlash * 0.85);
         for (var s = 0; s < 6; s++) {
           final sa = p.swayPhase + s * (math.pi / 3);
-          final dist = 10.0 + (1.0 - p.hitFlash) * 32.0;
-          final sp = Offset(
-            p.x + math.cos(sa) * dist,
-            p.y + math.sin(sa) * dist,
+          canvas.drawCircle(
+            Offset(p.x + math.cos(sa) * dist, p.y + math.sin(sa) * dist),
+            sparkR,
+            _sparkPaint,
           );
-          sparkPaint.color = brightCore.withValues(alpha: p.hitFlash * 0.85);
-          canvas.drawCircle(sp, 1.6 * p.hitFlash + 0.6, sparkPaint);
         }
       }
 

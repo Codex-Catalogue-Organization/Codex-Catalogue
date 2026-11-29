@@ -3,12 +3,15 @@ import 'dart:ui';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/markup/codex_markup.dart';
 import '../../core/theme/codex_theme.dart';
 import '../../core/theme/codex_tokens.dart';
 import '../../models/artifact.dart';
 import '../../providers/codex_providers.dart';
 import '../../widgets/codex_ambient_shell.dart';
 import '../../widgets/codex_components.dart';
+import '../../widgets/codex_rich_text.dart';
+import '../archive/codex_link_navigator.dart';
 import '../transcribe/transcribe_screen.dart';
 
 class ReaderScreen extends ConsumerStatefulWidget {
@@ -127,25 +130,16 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                         ),
                         const SizedBox(height: 14),
                         _DossierHeaderCard(artifact: art),
-                        const SizedBox(height: 14),
-                        _RelicVisualFrame(
-                          artifact: art,
-                          localImagePath: vaultEntry?.localImagePath,
-                        ),
-                        const SizedBox(height: 16),
-                        for (final para in art.chapterContent
-                            .split(RegExp(r'\n\s*\n'))
-                            .where((s) => s.trim().isNotEmpty)) ...[
-                          Text(
-                            para.trim(),
-                            style: CodexTypography.transcript(
-                              p.textPrimary,
-                              fontSize: fontSize,
-                            ),
+                        for (final section in art.sectionOrder)
+                          _OrderedSectionBlock(
+                            section: section,
+                            artifact: art,
+                            fontSize: fontSize,
+                            localImagePath: vaultEntry?.localImagePath,
+                            onLinkTap: (link) =>
+                                navigateToCodexLog(context, ref, link),
                           ),
-                          const SizedBox(height: 12),
-                        ],
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 16),
                         _VoteBar(artifact: art, userId: user?.uid),
                       ],
                     ),
@@ -157,7 +151,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                     right: 16,
                     bottom: 14,
                     child: Center(
-                      child: _FloatingReaderToolbar(
+                      child: CodexReaderToolbar(
                         activeMode: readerMode,
                         onDecreaseFont: () {
                           final next =
@@ -243,18 +237,95 @@ class _DossierHeaderCard extends StatelessWidget {
           const SizedBox(height: 8),
           _DossierRow(label: 'Origin', value: artifact.historicalOrigin),
           const SizedBox(height: 4),
-          _DossierRow(
-            label: 'Recovered by',
-            value:
-                artifact.adventurerRecoveryNote.trim().isEmpty
-                    ? 'REDACTED'
-                    : artifact.adventurerRecoveryNote,
-          ),
-          const SizedBox(height: 4),
           _DossierRow(label: 'Catalogued by', value: artifact.clairvoyanceName),
         ],
       ),
     );
+  }
+}
+
+class _OrderedSectionBlock extends StatelessWidget {
+  const _OrderedSectionBlock({
+    required this.section,
+    required this.artifact,
+    required this.fontSize,
+    required this.localImagePath,
+    required this.onLinkTap,
+  });
+
+  final ArtifactSection section;
+  final Artifact artifact;
+  final double fontSize;
+  final String? localImagePath;
+  final ValueChanged<CodexLogLink> onLinkTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.codex;
+    return switch (section) {
+      ArtifactSection.description => artifact.description.trim().isEmpty
+          ? const SizedBox.shrink()
+          : Padding(
+              padding: const EdgeInsets.only(top: 14),
+              child: CodexSectionCard(
+                padding: const EdgeInsets.all(14),
+                glowColor: artifact.anomalyClass.color,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'LOG DESCRIPTION',
+                      style: CodexTypography.artifactId(p.accent),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      artifact.description.trim(),
+                      style: CodexTypography.body(p.textPrimary),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+      ArtifactSection.illustration => Padding(
+        padding: const EdgeInsets.only(top: 14),
+        child: _RelicVisualFrame(
+          artifact: artifact,
+          localImagePath: localImagePath,
+        ),
+      ),
+      ArtifactSection.recovery =>
+        artifact.adventurerRecoveryNote.trim().isEmpty
+            ? const SizedBox.shrink()
+            : Padding(
+                padding: const EdgeInsets.only(top: 14),
+                child: CodexSectionCard(
+                  padding: const EdgeInsets.all(14),
+                  glowColor: artifact.anomalyClass.color,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'ADVENTURER RECOVERY LOG',
+                        style: CodexTypography.artifactId(p.accent),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        artifact.adventurerRecoveryNote.trim(),
+                        style: CodexTypography.body(p.textPrimary),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+      ArtifactSection.chapter => Padding(
+        padding: const EdgeInsets.only(top: 16),
+        child: CodexRichText(
+          content: artifact.chapterContent,
+          baseFontSize: fontSize,
+          onLinkTap: onLinkTap,
+        ),
+      ),
+    };
   }
 }
 
@@ -420,89 +491,6 @@ class _VoteBar extends ConsumerWidget {
           ],
         );
       },
-    );
-  }
-}
-
-class _FloatingReaderToolbar extends StatelessWidget {
-  const _FloatingReaderToolbar({
-    required this.activeMode,
-    required this.onDecreaseFont,
-    required this.onIncreaseFont,
-    required this.onSelectMode,
-  });
-
-  final CodexThemeMode activeMode;
-  final VoidCallback onDecreaseFont;
-  final VoidCallback onIncreaseFont;
-  final ValueChanged<CodexThemeMode> onSelectMode;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.codex;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
-      decoration: BoxDecoration(
-        color: p.pillSurface,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: p.border),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _ToolbarItem(label: 'A−', active: false, onTap: onDecreaseFont),
-          _ToolbarItem(label: 'A+', active: false, onTap: onIncreaseFont),
-          _ToolbarItem(
-            label: 'Dark',
-            active: activeMode == CodexThemeMode.dark,
-            onTap: () => onSelectMode(CodexThemeMode.dark),
-          ),
-          _ToolbarItem(
-            label: 'Light',
-            active: activeMode == CodexThemeMode.light,
-            onTap: () => onSelectMode(CodexThemeMode.light),
-          ),
-          _ToolbarItem(
-            label: 'Papyrus',
-            active: activeMode == CodexThemeMode.papyrus,
-            onTap: () => onSelectMode(CodexThemeMode.papyrus),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ToolbarItem extends StatelessWidget {
-  const _ToolbarItem({
-    required this.label,
-    required this.active,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool active;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = context.codex;
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: active ? p.accent : Colors.transparent,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Text(
-          label,
-          style: CodexTypography.dossierLabel(
-            active ? p.onAccent : p.textPrimary,
-            active: active,
-          ),
-        ),
-      ),
     );
   }
 }

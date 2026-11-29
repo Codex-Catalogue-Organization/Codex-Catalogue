@@ -39,6 +39,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
   void initState() {
     super.initState();
     _atmosphere = LandingAtmosphereController(this)..start(() => mounted);
+    RitualAnimationCache.ensureWarmedUp();
   }
 
   @override
@@ -122,10 +123,10 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
           context,
           onEnterDashboard: () {
             if (!mounted) return;
-            setState(() => _busy = false);
             if (widget.onSuccess != null) {
               widget.onSuccess!();
             } else {
+              setState(() => _busy = false);
               Navigator.of(context).maybePop();
             }
           },
@@ -169,12 +170,9 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
             child: ArcaneBackdrop(animation: _atmosphere.controller),
           ),
           Positioned.fill(
-            child: AnimatedBuilder(
+            child: EtherealMistOverlay(
               animation: _atmosphere.controller,
-              builder: (_, _) => EtherealMistOverlay(
-                animation: _atmosphere.controller,
-                seed: _atmosphere.cycleSeed,
-              ),
+              seedListenable: _atmosphere.seed,
             ),
           ),
           FloatingRunesOverlay(
@@ -412,13 +410,10 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
             ),
           ),
           Positioned.fill(
-            child: AnimatedBuilder(
+            child: EtherealMistOverlay(
               animation: _atmosphere.controller,
-              builder: (_, _) => EtherealMistOverlay(
-                animation: _atmosphere.controller,
-                seed: _atmosphere.cycleSeed,
-                foreground: true,
-              ),
+              seedListenable: _atmosphere.seed,
+              foreground: true,
             ),
           ),
         ],

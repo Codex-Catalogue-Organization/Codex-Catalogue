@@ -555,3 +555,87 @@ Future<void> showTruthGateDialog(
     },
   );
 }
+
+class CodexReaderToolbar extends StatelessWidget {
+  const CodexReaderToolbar({
+    super.key,
+    required this.activeMode,
+    required this.onDecreaseFont,
+    required this.onIncreaseFont,
+    required this.onSelectMode,
+  });
+
+  final CodexThemeMode activeMode;
+  final VoidCallback onDecreaseFont;
+  final VoidCallback onIncreaseFont;
+  final ValueChanged<CodexThemeMode> onSelectMode;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.codex;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+      decoration: BoxDecoration(
+        color: p.pillSurface,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: p.border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _ToolbarItem(label: 'A−', active: false, onTap: onDecreaseFont),
+          _ToolbarItem(label: 'A+', active: false, onTap: onIncreaseFont),
+          _ToolbarItem(
+            label: 'Dark',
+            active: activeMode == CodexThemeMode.dark,
+            onTap: () => onSelectMode(CodexThemeMode.dark),
+          ),
+          _ToolbarItem(
+            label: 'Light',
+            active: activeMode == CodexThemeMode.light,
+            onTap: () => onSelectMode(CodexThemeMode.light),
+          ),
+          _ToolbarItem(
+            label: 'Papyrus',
+            active: activeMode == CodexThemeMode.papyrus,
+            onTap: () => onSelectMode(CodexThemeMode.papyrus),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ToolbarItem extends StatelessWidget {
+  const _ToolbarItem({
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.codex;
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: active ? p.accent : Colors.transparent,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Text(
+          label,
+          style: CodexTypography.dossierLabel(
+            active ? p.onAccent : p.textPrimary,
+            active: active,
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -17,20 +17,25 @@ class AuthService {
   Stream<AppUser?> watchCurrentUser() =>
       _auth.authStateChanges().asyncExpand((user) {
         if (user == null) return Stream.value(null);
-        return _firestore.collection('users').doc(user.uid).snapshots().map((
-          doc,
-        ) {
-          if (!doc.exists || doc.data() == null) {
-            return AppUser(
-              uid: user.uid,
-              displayName:
-                  user.displayName ?? user.email?.split('@').first ?? 'Seer',
-              email: user.email ?? '',
-              createdAt: DateTime.now(),
-            );
-          }
-          return AppUser.fromMap(user.uid, doc.data()!);
-        });
+        return _firestore
+            .collection('users')
+            .doc(user.uid)
+            .snapshots()
+            .map((doc) {
+              if (!doc.exists || doc.data() == null) {
+                return AppUser(
+                  uid: user.uid,
+                  displayName:
+                      user.displayName ?? user.email?.split('@').first ?? 'Seer',
+                  email: user.email ?? '',
+                  createdAt: DateTime.now(),
+                );
+              }
+              return AppUser.fromMap(user.uid, doc.data()!);
+            })
+            // Ignore transient permission-denied snapshot errors during signOut
+            // before authStateChanges switches the stream back to null.
+            .handleError((_, _) {});
       });
 
   Future<AppUser> signUp({

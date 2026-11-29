@@ -1,8 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/theme/codex_tokens.dart';
+import '../features/archive/data/lore_seed_data.dart';
 import '../models/app_user.dart';
 import '../models/artifact.dart';
 import '../models/lore_config.dart';
+import '../models/lore_entry.dart';
 import '../services/auth_service.dart';
 import '../services/firestore_service.dart';
 import '../services/github_image_service.dart';
@@ -80,6 +82,29 @@ final filteredArtifactsProvider = Provider<AsyncValue<List<Artifact>>>((ref) {
       return matchClass && matchEra;
     }).toList();
   });
+});
+
+final loreDivisionEntriesProvider =
+    StreamProvider.family<List<LoreEntry>, ArchiveDivision>((ref, division) {
+  final seeds = seedEntriesForDivision(division);
+  final ready = ref.watch(firebaseReadyProvider);
+  if (!ready || division.firestoreCollection == null) {
+    return Stream.value(seeds);
+  }
+  return ref
+      .watch(firestoreServiceProvider)
+      .watchApprovedLoreEntries(division)
+      .map((entries) => entries.isEmpty ? seeds : entries);
+});
+
+final archiveDivisionCountProvider =
+    Provider.family<int?, ArchiveDivision>((ref, division) {
+  if (division == ArchiveDivision.artifacts) {
+    return ref.watch(approvedArtifactsProvider).valueOrNull
+        ?.where((a) => a.visibility != ArtifactVisibility.hidden)
+        .length;
+  }
+  return ref.watch(loreDivisionEntriesProvider(division)).valueOrNull?.length;
 });
 
 class VaultNotifier extends StateNotifier<Map<String, VaultEntry>> {

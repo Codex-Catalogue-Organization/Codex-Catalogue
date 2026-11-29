@@ -1,0 +1,457 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import '../../core/theme/codex_theme.dart';
+import '../../core/theme/codex_tokens.dart';
+import '../../models/lore_entry.dart';
+import '../../providers/codex_providers.dart';
+import '../../widgets/codex_ambient_shell.dart';
+import '../../widgets/codex_components.dart';
+import '../auth/auth_screen.dart';
+import 'lore_entry_detail_screen.dart';
+
+class LoreDivisionPage extends ConsumerStatefulWidget {
+  const LoreDivisionPage({super.key, required this.division});
+
+  final ArchiveDivision division;
+
+  @override
+  ConsumerState<LoreDivisionPage> createState() => _LoreDivisionPageState();
+}
+
+class _LoreDivisionPageState extends ConsumerState<LoreDivisionPage> {
+  final _searchCtrl = TextEditingController();
+  String _query = '';
+  String? _selectedClassification;
+
+  @override
+  void didUpdateWidget(covariant LoreDivisionPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.division != widget.division) {
+      _searchCtrl.clear();
+      _query = '';
+      _selectedClassification = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _openEntry(BuildContext context, LoreEntry entry) {
+    final user = ref.read(currentUserProvider).valueOrNull;
+    final rootNav = Navigator.of(context, rootNavigator: true);
+    if (user == null) {
+      showTruthGateDialog(
+        context,
+        onSignUp: () => rootNav.push(
+          MaterialPageRoute(
+            builder: (_) => const AuthScreen(initialSignUp: true),
+          ),
+        ),
+        onSignIn: () => rootNav.push(
+          MaterialPageRoute(
+            builder: (_) => const AuthScreen(initialSignUp: false),
+          ),
+        ),
+      );
+      return;
+    }
+
+    if (ref.read(firebaseReadyProvider)) {
+      ref
+          .read(firestoreServiceProvider)
+          .incrementTruthPoints(user.uid, points: 2);
+    }
+    rootNav.push(
+      MaterialPageRoute(builder: (_) => LoreEntryDetailScreen(entry: entry)),
+    );
+  }
+
+  List<LoreEntry> _filterEntries(List<LoreEntry> source) {
+    final q = _query.trim().toLowerCase();
+    return source.where((entry) {
+      final matchesClass =
+          _selectedClassification == null ||
+          entry.classification.toLowerCase() ==
+              _selectedClassification!.toLowerCase();
+      if (!matchesClass) return false;
+      if (q.isEmpty) return true;
+      return entry.title.toLowerCase().contains(q) ||
+          entry.entryCode.toLowerCase().contains(q) ||
+          entry.originOrDomain.toLowerCase().contains(q) ||
+          entry.summary.toLowerCase().contains(q);
+    }).toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.codex;
+    final div = widget.division;
+    final entriesAsync = ref.watch(loreDivisionEntriesProvider(div));
+    final user = ref.watch(currentUserProvider).valueOrNull;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              CodexIconPillButton(
+                label: '‹ Archive',
+                onTap: () => Navigator.of(context).pop(),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${div.glyph}  ${div.label.toUpperCase()}',
+                      style: CodexTypography.screenTitle(
+                        p.textPrimary,
+                      ).copyWith(letterSpacing: 1.4),
+                    ),
+                    Text(
+                      div.subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: CodexTypography.metadata(p.textMuted),
+                    ),
+                  ],
+                ),
+              ),
+              if (user != null)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: p.surface.withValues(alpha: 0.85),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: p.accent.withValues(alpha: 0.5)),
+                  ),
+                  child: Text(
+                    '✦ ${user.truthPoints} TP',
+                    style: CodexTypography.chip(p.accent),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _searchCtrl,
+            onChanged: (v) => setState(() => _query = v),
+            style: CodexTypography.body(p.textPrimary),
+            decoration: InputDecoration(
+              hintText:
+                  'Search ${div.label.toLowerCase()} by title, code, or domain...',
+              prefixIcon: Icon(Icons.search, size: 18, color: p.textMuted),
+              suffixIcon: _query.isEmpty
+                  ? null
+                  : IconButton(
+                      icon: Icon(Icons.close, size: 16, color: p.textMuted),
+                      onPressed: () {
+                        _searchCtrl.clear();
+                        setState(() => _query = '');
+                      },
+                    ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          switch (entriesAsync) {
+            AsyncData(:final value) => Expanded(
+              child: Builder(
+                builder: (context) {
+                  final classifications = <String>[];
+                  for (final e in value) {
+                    if (!classifications.contains(e.classification)) {
+                      classifications.add(e.classification);
+                    }
+                  }
+                  final items = _filterEntries(value);
+
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (classifications.isNotEmpty) ...[
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              CodexChip(
+                                label: 'All',
+                                selected: _selectedClassification == null,
+                                onTap: () => setState(
+                                  () => _selectedClassification = null,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              for (final c in classifications) ...[
+                                CodexChip(
+                                  label: c,
+                                  selected: _selectedClassification == c,
+                                  dotColor: value
+                                      .firstWhere((e) => e.classification == c)
+                                      .classificationColor,
+                                  onTap: () => setState(
+                                    () => _selectedClassification =
+                                        _selectedClassification == c ? null : c,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
+                      Expanded(
+                        child: items.isEmpty
+                            ? Center(
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 420,
+                                  ),
+                                  child: CodexSectionCard(
+                                    padding: const EdgeInsets.all(22),
+                                    child: Text(
+                                      'No ${div.pluralNoun.toLowerCase()} match the current filters.',
+                                      textAlign: TextAlign.center,
+                                      style: CodexTypography.body(p.textMuted),
+                                    ),
+                                  ),
+                                ),
+                              )
+                            : LayoutBuilder(
+                                builder: (ctx, box) {
+                                  if (box.maxWidth >= 640) {
+                                    return GridView.builder(
+                                      padding: const EdgeInsets.only(
+                                        bottom: 24,
+                                      ),
+                                      gridDelegate:
+                                          const SliverGridDelegateWithFixedCrossAxisCount(
+                                            crossAxisCount: 2,
+                                            mainAxisSpacing: 12,
+                                            crossAxisSpacing: 12,
+                                            mainAxisExtent: 196,
+                                          ),
+                                      itemCount: items.length,
+                                      itemBuilder: (_, i) => _LoreEntryCard(
+                                        entry: items[i],
+                                        onTap: () => _openEntry(ctx, items[i]),
+                                      ),
+                                    );
+                                  }
+
+                                  return ListView.separated(
+                                    padding: const EdgeInsets.only(bottom: 20),
+                                    itemCount: items.length,
+                                    separatorBuilder: (_, _) =>
+                                        const SizedBox(height: 10),
+                                    itemBuilder: (_, i) => _LoreEntryCard(
+                                      entry: items[i],
+                                      onTap: () => _openEntry(ctx, items[i]),
+                                    ),
+                                  );
+                                },
+                              ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+            AsyncError(:final error) => Expanded(
+              child: Center(
+                child: CodexSectionCard(
+                  borderColor: p.danger.withValues(alpha: 0.6),
+                  glowColor: p.danger,
+                  child: Text(
+                    'Unable to load ${div.label} archive: $error',
+                    textAlign: TextAlign.center,
+                    style: CodexTypography.body(p.danger),
+                  ),
+                ),
+              ),
+            ),
+            _ => const Expanded(
+              child: Center(child: CircularProgressIndicator()),
+            ),
+          },
+        ],
+      ),
+    );
+  }
+}
+
+class _LoreEntryCard extends StatefulWidget {
+  const _LoreEntryCard({required this.entry, required this.onTap});
+
+  final LoreEntry entry;
+  final VoidCallback onTap;
+
+  @override
+  State<_LoreEntryCard> createState() => _LoreEntryCardState();
+}
+
+class _LoreEntryCardState extends State<_LoreEntryCard> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.codex;
+    final entry = widget.entry;
+    final isDark = p.mode == CodexThemeMode.dark;
+    final classColor = entry.classificationColor;
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: InkWell(
+        onTap: widget.onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                p.surface.withValues(alpha: isDark ? 0.86 : 0.94),
+                Color.lerp(
+                  p.surface,
+                  classColor,
+                  _hovered ? 0.11 : 0.05,
+                )!.withValues(alpha: isDark ? 0.88 : 0.94),
+              ],
+            ),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: _hovered
+                  ? Color.lerp(p.border, classColor, 0.55)!
+                  : p.border,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: classColor.withValues(
+                  alpha: _hovered ? (isDark ? 0.18 : 0.10) : 0.06,
+                ),
+                blurRadius: _hovered ? 18 : 10,
+                spreadRadius: _hovered ? 0.5 : 0,
+              ),
+            ],
+          ),
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  width: 4,
+                  decoration: BoxDecoration(
+                    color: classColor,
+                    boxShadow: [
+                      BoxShadow(
+                        color: classColor.withValues(alpha: 0.55),
+                        blurRadius: 6,
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.all(13),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                entry.entryCode,
+                                style: CodexTypography.artifactId(p.accent),
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 1,
+                              ),
+                              decoration: BoxDecoration(
+                                color: classColor.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: classColor.withValues(alpha: 0.5),
+                                ),
+                              ),
+                              child: Text(
+                                entry.classification,
+                                style: CodexTypography.badge(classColor),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          entry.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: CodexTypography.cardTitle(p.textPrimary),
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          entry.summary,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: CodexTypography.body(p.textMuted),
+                        ),
+                        const Spacer(),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                entry.originOrDomain,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: CodexTypography.metadata(p.textMuted),
+                              ),
+                            ),
+                            if (entry.isOfficialCanon) ...[
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 1,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: p.pillSurface,
+                                  borderRadius: BorderRadius.circular(4),
+                                  border: Border.all(color: p.accent),
+                                ),
+                                child: Text(
+                                  'Canon',
+                                  style: CodexTypography.badge(p.accent),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

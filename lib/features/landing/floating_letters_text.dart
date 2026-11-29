@@ -41,7 +41,6 @@ class _FloatingLettersTextState extends State<FloatingLettersText>
   List<_GlyphTarget>? _glyphs;
   Map<String, _SpriteGlyph>? _sprites;
   ui.Image? _atlasImage;
-  int? _atlasGeneration;
   bool? _layoutScheduled;
 
   @override
@@ -92,7 +91,6 @@ class _FloatingLettersTextState extends State<FloatingLettersText>
 
   @override
   void dispose() {
-    _atlasGeneration = (_atlasGeneration ?? 0) + 1;
     _disposeGlyphResources();
     _controller.dispose();
     super.dispose();
@@ -243,13 +241,11 @@ class _FloatingLettersTextState extends State<FloatingLettersText>
     }
   }
 
-  Future<void> _buildAtlasImage(
+  void _buildAtlasImage(
     double logicalW,
     double logicalH,
     double dpr,
-  ) async {
-    final gen = (_atlasGeneration ?? 0) + 1;
-    _atlasGeneration = gen;
+  ) {
     final sprites = _sprites;
     if (sprites == null || sprites.isEmpty) return;
 
@@ -262,16 +258,11 @@ class _FloatingLettersTextState extends State<FloatingLettersText>
     final picture = recorder.endRecording();
     final imgW = math.max(1, (logicalW * dpr).ceil());
     final imgH = math.max(1, (logicalH * dpr).ceil());
-    final image = await picture.toImage(imgW, imgH);
+    final image = picture.toImageSync(imgW, imgH);
     picture.dispose();
 
-    if (!mounted || gen != _atlasGeneration) {
-      image.dispose();
-      return;
-    }
     _atlasImage?.dispose();
     _atlasImage = image;
-    if (widget.revealed) setState(() {});
   }
 
   @override
@@ -360,7 +351,10 @@ class _FloatingLettersPainter extends CustomPainter {
     required this.atlasImage,
     required this.dpr,
     required this.glowColor,
-  }) : super(repaint: progress);
+  }) : _transformsBuf = Float32List(glyphs.length * 4),
+       _rectsBuf = Float32List(glyphs.length * 4),
+       _colorsBuf = Int32List(glyphs.length),
+       super(repaint: progress);
 
   final Animation<double> progress;
   final List<_GlyphTarget> glyphs;
@@ -368,6 +362,13 @@ class _FloatingLettersPainter extends CustomPainter {
   final ui.Image? atlasImage;
   final double dpr;
   final Color glowColor;
+
+  final Float32List _transformsBuf;
+  final Float32List _rectsBuf;
+  final Int32List _colorsBuf;
+  final Paint _glowPaint = Paint()..style = PaintingStyle.fill;
+  static final Paint _atlasPaint = Paint()
+    ..filterQuality = FilterQuality.medium;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -390,11 +391,9 @@ class _FloatingLettersPainter extends CustomPainter {
     double globalT,
     double span,
   ) {
-    final transforms = <RSTransform>[];
-    final rects = <Rect>[];
-    final colors = <Color>[];
-    final glowPaint = Paint()..style = PaintingStyle.fill;
     final invDpr = 1.0 / dpr;
+    const pad = 2.0;
+    var activeCount = 0;
 
     for (final g in glyphs) {
       final raw = ((globalT - g.start) / span).clamp(0.0, 1.0);
@@ -404,53 +403,55 @@ class _FloatingLettersPainter extends CustomPainter {
       if (s == null) continue;
 
       final eased = Curves.easeOutCubic.transform(raw);
-      final inv = 1.0 - eased;
-      final pos = g.target + g.scatter * inv;
-      final angle = g.rotation * inv;
       if (eased <= 0.005) continue;
 
+      final inv = 1.0 - eased;
+      final px = g.target.dx + g.scatter.dx * inv;
+      final py = g.target.dy + g.scatter.dy * inv;
+      final angle = g.rotation * inv;
+
       if (inv > 0.14) {
-        glowPaint.color = glowColor.withValues(alpha: 0.26 * inv * raw);
+        _glowPaint.color = glowColor.withValues(alpha: 0.26 * inv * raw);
         canvas.drawCircle(
-          pos + Offset(s.painter.width * 0.5, s.painter.height * 0.55),
+          Offset(px + s.painter.width * 0.5, py + s.painter.height * 0.55),
           6.0,
-          glowPaint,
+          _glowPaint,
         );
       }
 
-      const pad = 2.0;
       final anchorX = (s.cellW * dpr) * 0.5;
       final anchorY = (s.cellH * dpr) * 0.5;
-      transforms.add(
-        RSTransform.fromComponents(
-          rotation: angle,
-          scale: invDpr,
-          anchorX: anchorX,
-          anchorY: anchorY,
-          translateX: pos.dx - pad + s.cellW * 0.5,
-          translateY: pos.dy - pad + s.cellH * 0.5,
-        ),
-      );
-      rects.add(
-        Rect.fromLTWH(
-          s.cellX * dpr,
-          0,
-          s.cellW * dpr,
-          s.cellH * dpr,
-        ),
-      );
-      colors.add(Color.fromRGBO(255, 255, 255, eased));
+      final scos = invDpr * math.cos(angle);
+      final ssin = invDpr * math.sin(angle);
+      final tx = (px - pad + s.cellW * 0.5) - scos * anchorX + ssin * anchorY;
+      final ty = (py - pad + s.cellH * 0.5) - ssin * anchorX - scos * anchorY;
+
+      final tIdx = activeCount * 4;
+      _transformsBuf[tIdx] = scos;
+      _transformsBuf[tIdx + 1] = ssin;
+      _transformsBuf[tIdx + 2] = tx;
+      _transformsBuf[tIdx + 3] = ty;
+
+      final left = s.cellX * dpr;
+      _rectsBuf[tIdx] = left;
+      _rectsBuf[tIdx + 1] = 0.0;
+      _rectsBuf[tIdx + 2] = left + s.cellW * dpr;
+      _rectsBuf[tIdx + 3] = s.cellH * dpr;
+
+      final alphaByte = (eased * 255.0).round().clamp(0, 255);
+      _colorsBuf[activeCount] = (alphaByte << 24) | 0x00FFFFFF;
+      activeCount++;
     }
 
-    if (transforms.isNotEmpty) {
+    if (activeCount > 0) {
       canvas.drawRawAtlas(
         atlas,
-        _packTransforms(transforms),
-        _packRects(rects),
-        _packColors(colors),
+        Float32List.sublistView(_transformsBuf, 0, activeCount * 4),
+        Float32List.sublistView(_rectsBuf, 0, activeCount * 4),
+        Int32List.sublistView(_colorsBuf, 0, activeCount),
         BlendMode.modulate,
         null,
-        Paint()..filterQuality = FilterQuality.medium,
+        _atlasPaint,
       );
     }
   }
@@ -460,7 +461,6 @@ class _FloatingLettersPainter extends CustomPainter {
     double globalT,
     double span,
   ) {
-    final glowPaint = Paint()..style = PaintingStyle.fill;
     for (final g in glyphs) {
       final raw = ((globalT - g.start) / span).clamp(0.0, 1.0);
       if (raw <= 0) continue;
@@ -469,17 +469,18 @@ class _FloatingLettersPainter extends CustomPainter {
       if (s == null) continue;
 
       final eased = Curves.easeOutCubic.transform(raw);
+      if (eased <= 0.005) continue;
+
       final inv = 1.0 - eased;
       final pos = g.target + g.scatter * inv;
       final angle = g.rotation * inv;
-      if (eased <= 0.005) continue;
 
       if (inv > 0.14) {
-        glowPaint.color = glowColor.withValues(alpha: 0.26 * inv * raw);
+        _glowPaint.color = glowColor.withValues(alpha: 0.26 * inv * raw);
         canvas.drawCircle(
           pos + Offset(s.painter.width * 0.5, s.painter.height * 0.55),
           6.0,
-          glowPaint,
+          _glowPaint,
         );
       }
 
@@ -499,40 +500,6 @@ class _FloatingLettersPainter extends CustomPainter {
         s.painter.paint(canvas, pos);
       }
     }
-  }
-
-  static Float32List _packTransforms(List<RSTransform> list) {
-    final out = Float32List(list.length * 4);
-    for (var i = 0; i < list.length; i++) {
-      final t = list[i];
-      final o = i * 4;
-      out[o] = t.scos;
-      out[o + 1] = t.ssin;
-      out[o + 2] = t.tx;
-      out[o + 3] = t.ty;
-    }
-    return out;
-  }
-
-  static Float32List _packRects(List<Rect> list) {
-    final out = Float32List(list.length * 4);
-    for (var i = 0; i < list.length; i++) {
-      final r = list[i];
-      final o = i * 4;
-      out[o] = r.left;
-      out[o + 1] = r.top;
-      out[o + 2] = r.right;
-      out[o + 3] = r.bottom;
-    }
-    return out;
-  }
-
-  static Int32List _packColors(List<Color> list) {
-    final out = Int32List(list.length);
-    for (var i = 0; i < list.length; i++) {
-      out[i] = list[i].toARGB32();
-    }
-    return out;
   }
 
   @override
