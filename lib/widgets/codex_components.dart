@@ -4,6 +4,51 @@ import '../core/theme/codex_theme.dart';
 import '../core/theme/codex_tokens.dart';
 import '../models/artifact.dart';
 
+/// Builds a smooth horizontal slide + subtle fade route with ease-in / ease-out curves.
+PageRoute<T> buildCodexSlideRoute<T>(
+  Widget page, {
+  Duration duration = const Duration(milliseconds: 260),
+  Duration reverseDuration = const Duration(milliseconds: 220),
+}) {
+  return PageRouteBuilder<T>(
+    transitionDuration: duration,
+    reverseTransitionDuration: reverseDuration,
+    pageBuilder: (_, _, _) => page,
+    transitionsBuilder: (_, animation, secondaryAnimation, child) {
+      final slideIn = Tween<Offset>(
+        begin: const Offset(1.0, 0.0),
+        end: Offset.zero,
+      ).animate(
+        CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
+        ),
+      );
+      final fadeIn = Tween<double>(begin: 0.86, end: 1.0).animate(
+        CurvedAnimation(parent: animation, curve: Curves.easeOut),
+      );
+      final slideOut = Tween<Offset>(
+        begin: Offset.zero,
+        end: const Offset(-0.22, 0.0),
+      ).animate(
+        CurvedAnimation(
+          parent: secondaryAnimation,
+          curve: Curves.easeInOutCubic,
+        ),
+      );
+
+      return SlideTransition(
+        position: slideOut,
+        child: SlideTransition(
+          position: slideIn,
+          child: FadeTransition(opacity: fadeIn, child: child),
+        ),
+      );
+    },
+  );
+}
+
 void showCodexToast(BuildContext context, String message) {
   final p = context.codex;
   ScaffoldMessenger.of(context)
@@ -242,154 +287,148 @@ class _ArtifactCardState extends State<ArtifactCard> {
     final isDark = p.mode == CodexThemeMode.dark;
     final classColor = art.anomalyClass.color;
 
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: InkWell(
-        onTap: widget.onTap,
-        borderRadius: BorderRadius.circular(8),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                p.surface.withValues(alpha: isDark ? 0.86 : 0.94),
-                Color.lerp(
-                  p.surface,
-                  classColor,
-                  _hovered ? 0.11 : 0.05,
-                )!.withValues(alpha: isDark ? 0.88 : 0.94),
-              ],
-            ),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: _hovered
-                  ? Color.lerp(p.border, classColor, 0.55)!
-                  : p.border,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: classColor.withValues(
-                  alpha: _hovered ? (isDark ? 0.18 : 0.10) : 0.06,
-                ),
-                blurRadius: _hovered ? 18 : 10,
-                spreadRadius: _hovered ? 0.5 : 0,
+    return RepaintBoundary(
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: InkWell(
+          onTap: widget.onTap,
+          borderRadius: BorderRadius.circular(8),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  p.surface.withValues(alpha: isDark ? 0.86 : 0.94),
+                  Color.lerp(
+                    p.surface,
+                    classColor,
+                    _hovered ? 0.11 : 0.05,
+                  )!.withValues(alpha: isDark ? 0.88 : 0.94),
+                ],
               ),
-            ],
-          ),
-          child: IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Container(
-                  width: 4,
-                  decoration: BoxDecoration(
-                    color: classColor,
-                    boxShadow: [
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: _hovered
+                    ? Color.lerp(p.border, classColor, 0.55)!
+                    : p.border,
+              ),
+              boxShadow: _hovered
+                  ? [
                       BoxShadow(
-                        color: classColor.withValues(alpha: 0.55),
-                        blurRadius: 6,
+                        color: classColor.withValues(
+                          alpha: isDark ? 0.18 : 0.10,
+                        ),
+                        blurRadius: 16,
+                        spreadRadius: 0.5,
+                      ),
+                    ]
+                  : null,
+            ),
+            child: Stack(
+              children: [
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: 4,
+                  child: ColoredBox(color: classColor),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(17, 13, 13, 13),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              art.bracketedCode,
+                              style: CodexTypography.artifactId(p.accent),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              color: classColor.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: classColor.withValues(alpha: 0.5),
+                              ),
+                            ),
+                            child: Text(
+                              art.anomalyClass.label,
+                              style: CodexTypography.badge(classColor),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        art.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: CodexTypography.cardTitle(p.textPrimary),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(
+                                  'Discovered in ${art.historicalOrigin}',
+                                  style: CodexTypography.metadata(p.textMuted),
+                                ),
+                                if (art.isOfficialCanon)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 1,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: p.pillSurface,
+                                      borderRadius: BorderRadius.circular(4),
+                                      border: Border.all(color: p.accent),
+                                    ),
+                                    child: Text(
+                                      'Canon',
+                                      style: CodexTypography.badge(p.accent),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: p.pillSurface,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              art.signedRating,
+                              style: CodexTypography.chip(
+                                art.rating < 0 ? p.danger : p.textMuted,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
-                  ),
-                ),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(13, 13, 13, 13),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                art.bracketedCode,
-                                style: CodexTypography.artifactId(p.accent),
-                              ),
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 1,
-                              ),
-                              decoration: BoxDecoration(
-                                color: classColor.withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(
-                                  color: classColor.withValues(alpha: 0.5),
-                                ),
-                              ),
-                              child: Text(
-                                art.anomalyClass.label,
-                                style: CodexTypography.badge(classColor),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 5),
-                        Text(
-                          art.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: CodexTypography.cardTitle(p.textPrimary),
-                        ),
-                        const Spacer(),
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Wrap(
-                                spacing: 6,
-                                runSpacing: 4,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  Text(
-                                    'Discovered in ${art.historicalOrigin}',
-                                    style: CodexTypography.metadata(p.textMuted),
-                                  ),
-                                  if (art.isOfficialCanon)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 6,
-                                        vertical: 1,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: p.pillSurface,
-                                        borderRadius: BorderRadius.circular(4),
-                                        border: Border.all(color: p.accent),
-                                      ),
-                                      child: Text(
-                                        'Canon',
-                                        style: CodexTypography.badge(p.accent),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: p.pillSurface,
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Text(
-                                art.signedRating,
-                                style: CodexTypography.chip(
-                                  art.rating < 0 ? p.danger : p.textMuted,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
                   ),
                 ),
               ],

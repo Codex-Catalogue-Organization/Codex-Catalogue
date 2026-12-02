@@ -187,6 +187,12 @@ class LoreEntry {
     'updatedAt': Timestamp.fromDate(updatedAt),
   };
 
+  Map<String, dynamic> toJson() => {
+    ...toMap(),
+    'id': id,
+    'updatedAt': updatedAt.toIso8601String(),
+  };
+
   factory LoreEntry.fromMap(
     String id,
     ArchiveDivision division,

@@ -72,6 +72,24 @@ class _CodexRootGateState extends ConsumerState<CodexRootGate> {
   int _tabIndex = 0;
   bool _authRouteOpen = false;
 
+  late final List<Widget> _tabScreens = [
+    ArchiveScreen(onShowLanding: () => setState(() => _showLanding = true)),
+    VaultScreen(onBrowseArchive: () => setState(() => _tabIndex = 0)),
+    const TranscribeScreen(),
+    SanctumScreen(
+      onShowLanding: () => setState(() => _showLanding = true),
+      onSignedOut: () {
+        setState(() {
+          _showLanding = true;
+          _tabIndex = 0;
+        });
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _openAuth(false);
+        });
+      },
+    ),
+  ];
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -153,23 +171,6 @@ class _CodexRootGateState extends ConsumerState<CodexRootGate> {
     }
 
     final p = context.codex;
-    final screens = [
-      ArchiveScreen(onShowLanding: () => setState(() => _showLanding = true)),
-      VaultScreen(onBrowseArchive: () => setState(() => _tabIndex = 0)),
-      const TranscribeScreen(),
-      SanctumScreen(
-        onShowLanding: () => setState(() => _showLanding = true),
-        onSignedOut: () {
-          setState(() {
-            _showLanding = true;
-            _tabIndex = 0;
-          });
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _openAuth(false);
-          });
-        },
-      ),
-    ];
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -179,7 +180,10 @@ class _CodexRootGateState extends ConsumerState<CodexRootGate> {
             alignment: Alignment.topCenter,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 940),
-              child: IndexedStack(index: _tabIndex, children: screens),
+              child: _SlidingTabViewport(
+                activeIndex: _tabIndex,
+                children: _tabScreens,
+              ),
             ),
           ),
         );
@@ -557,5 +561,133 @@ class _NavTab extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// Smoothly slides between retained tab subtrees using ease-in / ease-out curves
+/// while keeping offscreen tabs paused via [Offstage] and [TickerMode].
+class _SlidingTabViewport extends StatefulWidget {
+  const _SlidingTabViewport({
+    required this.activeIndex,
+    required this.children,
+  });
+
+  final int activeIndex;
+  final List<Widget> children;
+
+  @override
+  State<_SlidingTabViewport> createState() => _SlidingTabViewportState();
+}
+
+class _SlidingTabViewportState extends State<_SlidingTabViewport>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late int _currentIndex;
+  int? _previousIndex;
+  double _direction = 1.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _currentIndex = widget.activeIndex;
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 240),
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.completed && mounted) {
+          setState(() => _previousIndex = null);
+        }
+      });
+  }
+
+  @override
+  void didUpdateWidget(covariant _SlidingTabViewport oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.activeIndex != _currentIndex) {
+      _direction = widget.activeIndex > _currentIndex ? 1.0 : -1.0;
+      _previousIndex = _currentIndex;
+      _currentIndex = widget.activeIndex;
+      _controller.forward(from: 0.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isAnimating = _previousIndex != null && _controller.isAnimating;
+    final incomingSlide = Tween<Offset>(
+      begin: Offset(_direction, 0.0),
+      end: Offset.zero,
+    ).animate(
+      CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic),
+    );
+    final incomingFade = Tween<double>(begin: 0.85, end: 1.0).animate(
+      CurvedAnimation(parent: _controller, curve: Curves.easeOut),
+    );
+    final outgoingSlide = Tween<Offset>(
+      begin: Offset.zero,
+      end: Offset(-_direction * 0.35, 0.0),
+    ).animate(
+      CurvedAnimation(parent: _controller, curve: Curves.easeInCubic),
+    );
+    final outgoingFade = Tween<double>(begin: 1.0, end: 0.0).animate(
+      CurvedAnimation(parent: _controller, curve: Curves.easeIn),
+    );
+
+    return ClipRect(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          for (var i = 0; i < widget.children.length; i++)
+            _buildTabChild(
+              index: i,
+              isAnimating: isAnimating,
+              incomingSlide: incomingSlide,
+              incomingFade: incomingFade,
+              outgoingSlide: outgoingSlide,
+              outgoingFade: outgoingFade,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTabChild({
+    required int index,
+    required bool isAnimating,
+    required Animation<Offset> incomingSlide,
+    required Animation<double> incomingFade,
+    required Animation<Offset> outgoingSlide,
+    required Animation<double> outgoingFade,
+  }) {
+    final isActive = index == _currentIndex;
+    final isOutgoing = isAnimating && index == _previousIndex;
+    final isVisible = isActive || isOutgoing;
+
+    Widget child = TickerMode(
+      enabled: isActive,
+      child: RepaintBoundary(child: widget.children[index]),
+    );
+
+    if (isActive && isAnimating) {
+      child = SlideTransition(
+        position: incomingSlide,
+        child: FadeTransition(opacity: incomingFade, child: child),
+      );
+    } else if (isOutgoing) {
+      child = IgnorePointer(
+        child: SlideTransition(
+          position: outgoingSlide,
+          child: FadeTransition(opacity: outgoingFade, child: child),
+        ),
+      );
+    }
+
+    return Offstage(offstage: !isVisible, child: child);
   }
 }

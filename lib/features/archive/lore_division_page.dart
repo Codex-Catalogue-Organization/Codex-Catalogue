@@ -18,10 +18,21 @@ class LoreDivisionPage extends ConsumerStatefulWidget {
   ConsumerState<LoreDivisionPage> createState() => _LoreDivisionPageState();
 }
 
-class _LoreDivisionPageState extends ConsumerState<LoreDivisionPage> {
+class _LoreDivisionPageState extends ConsumerState<LoreDivisionPage>
+    with AutomaticKeepAliveClientMixin {
   final _searchCtrl = TextEditingController();
   String _query = '';
   String? _selectedClassification;
+
+  List<LoreEntry>? _lastSource;
+  String? _lastQuery;
+  String? _lastClass;
+  List<LoreEntry> _cachedFiltered = const [];
+  List<LoreEntry>? _lastClassSource;
+  List<String> _cachedClassifications = const [];
+
+  @override
+  bool get wantKeepAlive => true;
 
   @override
   void didUpdateWidget(covariant LoreDivisionPage oldWidget) {
@@ -30,6 +41,8 @@ class _LoreDivisionPageState extends ConsumerState<LoreDivisionPage> {
       _searchCtrl.clear();
       _query = '';
       _selectedClassification = null;
+      _lastSource = null;
+      _lastClassSource = null;
     }
   }
 
@@ -46,14 +59,10 @@ class _LoreDivisionPageState extends ConsumerState<LoreDivisionPage> {
       showTruthGateDialog(
         context,
         onSignUp: () => rootNav.push(
-          MaterialPageRoute(
-            builder: (_) => const AuthScreen(initialSignUp: true),
-          ),
+          buildCodexSlideRoute(const AuthScreen(initialSignUp: true)),
         ),
         onSignIn: () => rootNav.push(
-          MaterialPageRoute(
-            builder: (_) => const AuthScreen(initialSignUp: false),
-          ),
+          buildCodexSlideRoute(const AuthScreen(initialSignUp: false)),
         ),
       );
       return;
@@ -64,14 +73,30 @@ class _LoreDivisionPageState extends ConsumerState<LoreDivisionPage> {
           .read(firestoreServiceProvider)
           .incrementTruthPoints(user.uid, points: 2);
     }
-    rootNav.push(
-      MaterialPageRoute(builder: (_) => LoreEntryDetailScreen(entry: entry)),
-    );
+    rootNav.push(buildCodexSlideRoute(LoreEntryDetailScreen(entry: entry)));
+  }
+
+  List<String> _extractClassifications(List<LoreEntry> source) {
+    if (identical(source, _lastClassSource)) return _cachedClassifications;
+    final classifications = <String>[];
+    for (final e in source) {
+      if (!classifications.contains(e.classification)) {
+        classifications.add(e.classification);
+      }
+    }
+    _lastClassSource = source;
+    _cachedClassifications = classifications;
+    return classifications;
   }
 
   List<LoreEntry> _filterEntries(List<LoreEntry> source) {
+    if (identical(source, _lastSource) &&
+        _query == _lastQuery &&
+        _selectedClassification == _lastClass) {
+      return _cachedFiltered;
+    }
     final q = _query.trim().toLowerCase();
-    return source.where((entry) {
+    final filtered = source.where((entry) {
       final matchesClass =
           _selectedClassification == null ||
           entry.classification.toLowerCase() ==
@@ -83,10 +108,16 @@ class _LoreDivisionPageState extends ConsumerState<LoreDivisionPage> {
           entry.originOrDomain.toLowerCase().contains(q) ||
           entry.summary.toLowerCase().contains(q);
     }).toList();
+    _lastSource = source;
+    _lastQuery = _query;
+    _lastClass = _selectedClassification;
+    _cachedFiltered = filtered;
+    return filtered;
   }
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final p = context.codex;
     final div = widget.division;
     final entriesAsync = ref.watch(loreDivisionEntriesProvider(div));
@@ -166,12 +197,7 @@ class _LoreDivisionPageState extends ConsumerState<LoreDivisionPage> {
             AsyncData(:final value) => Expanded(
               child: Builder(
                 builder: (context) {
-                  final classifications = <String>[];
-                  for (final e in value) {
-                    if (!classifications.contains(e.classification)) {
-                      classifications.add(e.classification);
-                    }
-                  }
+                  final classifications = _extractClassifications(value);
                   final items = _filterEntries(value);
 
                   return Column(
@@ -309,142 +335,136 @@ class _LoreEntryCardState extends State<_LoreEntryCard> {
     final isDark = p.mode == CodexThemeMode.dark;
     final classColor = entry.classificationColor;
 
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: InkWell(
-        onTap: widget.onTap,
-        borderRadius: BorderRadius.circular(8),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [
-                p.surface.withValues(alpha: isDark ? 0.86 : 0.94),
-                Color.lerp(
-                  p.surface,
-                  classColor,
-                  _hovered ? 0.11 : 0.05,
-                )!.withValues(alpha: isDark ? 0.88 : 0.94),
-              ],
-            ),
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: _hovered
-                  ? Color.lerp(p.border, classColor, 0.55)!
-                  : p.border,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: classColor.withValues(
-                  alpha: _hovered ? (isDark ? 0.18 : 0.10) : 0.06,
-                ),
-                blurRadius: _hovered ? 18 : 10,
-                spreadRadius: _hovered ? 0.5 : 0,
+    return RepaintBoundary(
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: InkWell(
+          onTap: widget.onTap,
+          borderRadius: BorderRadius.circular(8),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  p.surface.withValues(alpha: isDark ? 0.86 : 0.94),
+                  Color.lerp(
+                    p.surface,
+                    classColor,
+                    _hovered ? 0.11 : 0.05,
+                  )!.withValues(alpha: isDark ? 0.88 : 0.94),
+                ],
               ),
-            ],
-          ),
-          child: IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Container(
-                  width: 4,
-                  decoration: BoxDecoration(
-                    color: classColor,
-                    boxShadow: [
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: _hovered
+                    ? Color.lerp(p.border, classColor, 0.55)!
+                    : p.border,
+              ),
+              boxShadow: _hovered
+                  ? [
                       BoxShadow(
-                        color: classColor.withValues(alpha: 0.55),
-                        blurRadius: 6,
+                        color: classColor.withValues(
+                          alpha: isDark ? 0.18 : 0.10,
+                        ),
+                        blurRadius: 16,
+                        spreadRadius: 0.5,
                       ),
-                    ],
-                  ),
+                    ]
+                  : null,
+            ),
+            child: Stack(
+              children: [
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: 4,
+                  child: ColoredBox(color: classColor),
                 ),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.all(13),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                entry.entryCode,
-                                style: CodexTypography.artifactId(p.accent),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(17, 13, 13, 13),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              entry.entryCode,
+                              style: CodexTypography.artifactId(p.accent),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              color: classColor.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: classColor.withValues(alpha: 0.5),
                               ),
                             ),
+                            child: Text(
+                              entry.classification,
+                              style: CodexTypography.badge(classColor),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        entry.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: CodexTypography.cardTitle(p.textPrimary),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        entry.summary,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: CodexTypography.body(p.textMuted),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              entry.originOrDomain,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: CodexTypography.metadata(p.textMuted),
+                            ),
+                          ),
+                          if (entry.isOfficialCanon) ...[
+                            const SizedBox(width: 6),
                             Container(
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
+                                horizontal: 6,
                                 vertical: 1,
                               ),
                               decoration: BoxDecoration(
-                                color: classColor.withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(
-                                  color: classColor.withValues(alpha: 0.5),
-                                ),
+                                color: p.pillSurface,
+                                borderRadius: BorderRadius.circular(4),
+                                border: Border.all(color: p.accent),
                               ),
                               child: Text(
-                                entry.classification,
-                                style: CodexTypography.badge(classColor),
+                                'Canon',
+                                style: CodexTypography.badge(p.accent),
                               ),
                             ),
                           ],
-                        ),
-                        const SizedBox(height: 5),
-                        Text(
-                          entry.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: CodexTypography.cardTitle(p.textPrimary),
-                        ),
-                        const SizedBox(height: 5),
-                        Text(
-                          entry.summary,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: CodexTypography.body(p.textMuted),
-                        ),
-                        const Spacer(),
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                entry.originOrDomain,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: CodexTypography.metadata(p.textMuted),
-                              ),
-                            ),
-                            if (entry.isOfficialCanon) ...[
-                              const SizedBox(width: 6),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 1,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: p.pillSurface,
-                                  borderRadius: BorderRadius.circular(4),
-                                  border: Border.all(color: p.accent),
-                                ),
-                                child: Text(
-                                  'Canon',
-                                  style: CodexTypography.badge(p.accent),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ],
-                    ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
               ],

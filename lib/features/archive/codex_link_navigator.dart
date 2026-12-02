@@ -46,7 +46,7 @@ Future<void> navigateToCodexLog(
           .incrementTruthPoints(user.uid, points: 2);
     }
     await Navigator.of(context, rootNavigator: true).push(
-      MaterialPageRoute(builder: (_) => ReaderScreen(artifact: target!)),
+      buildCodexSlideRoute(ReaderScreen(artifact: target)),
     );
     return;
   }
@@ -84,8 +84,6 @@ Future<void> navigateToCodexLog(
         .incrementTruthPoints(user.uid, points: 2);
   }
   await Navigator.of(context, rootNavigator: true).push(
-    MaterialPageRoute(
-      builder: (_) => LoreEntryDetailScreen(entry: loreTarget!),
-    ),
+    buildCodexSlideRoute(LoreEntryDetailScreen(entry: loreTarget)),
   );
 }

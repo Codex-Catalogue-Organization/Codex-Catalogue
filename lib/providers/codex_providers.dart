@@ -1,4 +1,8 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../core/theme/codex_tokens.dart';
 import '../features/archive/data/lore_seed_data.dart';
 import '../models/app_user.dart';
@@ -37,8 +41,19 @@ final loreConfigProvider = StreamProvider<LoreConfig>((ref) {
 
 final approvedArtifactsProvider = StreamProvider<List<Artifact>>((ref) {
   final ready = ref.watch(firebaseReadyProvider);
-  if (!ready) return Stream.value(const []);
-  return ref.watch(firestoreServiceProvider).watchApprovedArtifacts();
+  final memCached = _CatalogueCache.getMemoryArtifacts();
+  if (!ready) return Stream.value(memCached ?? const []);
+
+  return (() async* {
+    final cached = memCached ?? await _CatalogueCache.loadArtifacts();
+    if (cached != null) yield cached;
+
+    await for (final items
+        in ref.watch(firestoreServiceProvider).watchApprovedArtifacts()) {
+      unawaited(_CatalogueCache.saveArtifacts(items));
+      yield items;
+    }
+  })();
 });
 
 final pendingArtifactsProvider = StreamProvider<List<Artifact>>((ref) {
@@ -86,16 +101,34 @@ final filteredArtifactsProvider = Provider<AsyncValue<List<Artifact>>>((ref) {
 
 final loreDivisionEntriesProvider =
     StreamProvider.family<List<LoreEntry>, ArchiveDivision>((ref, division) {
-  final seeds = seedEntriesForDivision(division);
-  final ready = ref.watch(firebaseReadyProvider);
-  if (!ready || division.firestoreCollection == null) {
-    return Stream.value(seeds);
-  }
-  return ref
-      .watch(firestoreServiceProvider)
-      .watchApprovedLoreEntries(division)
-      .map((entries) => entries.isEmpty ? seeds : entries);
-});
+      final seeds = seedEntriesForDivision(division);
+      final ready = ref.watch(firebaseReadyProvider);
+      final memCached = _CatalogueCache.getMemoryLore(division);
+      if (!ready || division.firestoreCollection == null) {
+        return Stream.value(
+          memCached == null || memCached.isEmpty ? seeds : memCached,
+        );
+      }
+
+      return (() async* {
+        final cached =
+            memCached ?? await _CatalogueCache.loadLoreEntries(division);
+        if (cached != null) {
+          yield cached.isEmpty ? seeds : cached;
+        }
+
+        await for (final entries
+            in ref
+                .watch(firestoreServiceProvider)
+                .watchApprovedLoreEntries(division)) {
+          final resolved = entries.isEmpty ? seeds : entries;
+          if (entries.isNotEmpty) {
+            unawaited(_CatalogueCache.saveLoreEntries(division, entries));
+          }
+          yield resolved;
+        }
+      })();
+    });
 
 final archiveDivisionCountProvider =
     Provider.family<int?, ArchiveDivision>((ref, division) {
@@ -145,3 +178,108 @@ final vaultProvider =
     StateNotifierProvider<VaultNotifier, Map<String, VaultEntry>>(
       (ref) => VaultNotifier(ref.watch(vaultLocalServiceProvider)),
     );
+
+/// Safe in-memory + SharedPreferences cache for catalogue lists so cold starts
+/// and tab/route transitions hydrate immediately without blocking on Firestore.
+abstract final class _CatalogueCache {
+  static const _kArtifactsKey = 'codex_cached_approved_artifacts_v1';
+  static String _loreKey(ArchiveDivision division) =>
+      'codex_cached_lore_${division.name}_v1';
+
+  static List<Artifact>? _memArtifacts;
+  static final Map<ArchiveDivision, List<LoreEntry>> _memLore = {};
+
+  static bool get _isTestBinding =>
+      WidgetsBinding.instance.runtimeType.toString().contains('Test');
+
+  static List<Artifact>? getMemoryArtifacts() => _memArtifacts;
+
+  static List<LoreEntry>? getMemoryLore(ArchiveDivision division) =>
+      _memLore[division];
+
+  static Future<List<Artifact>?> loadArtifacts() async {
+    if (_memArtifacts != null) return _memArtifacts;
+    if (_isTestBinding) return null;
+    try {
+      final prefs = await SharedPreferences.getInstance().timeout(
+        const Duration(milliseconds: 250),
+      );
+      final raw = prefs.getString(_kArtifactsKey);
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw) as List<dynamic>;
+      final list = decoded
+          .whereType<Map>()
+          .map(
+            (m) => Artifact.fromMap(
+              (m['id'] as String?) ?? '',
+              Map<String, dynamic>.from(m),
+            ),
+          )
+          .toList();
+      _memArtifacts = list;
+      return list;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> saveArtifacts(List<Artifact> items) async {
+    _memArtifacts = items;
+    if (_isTestBinding) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final payload = items.map((a) {
+        final json = a.toJson();
+        // Omit large inline base64 blobs from catalogue list cache.
+        json.remove('stagedImageBase64');
+        return json;
+      }).toList();
+      await prefs.setString(_kArtifactsKey, jsonEncode(payload));
+    } catch (_) {
+      // Ignore storage failures in restricted or test environments.
+    }
+  }
+
+  static Future<List<LoreEntry>?> loadLoreEntries(
+    ArchiveDivision division,
+  ) async {
+    final mem = _memLore[division];
+    if (mem != null) return mem;
+    if (_isTestBinding) return null;
+    try {
+      final prefs = await SharedPreferences.getInstance().timeout(
+        const Duration(milliseconds: 250),
+      );
+      final raw = prefs.getString(_loreKey(division));
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw) as List<dynamic>;
+      final list = decoded
+          .whereType<Map>()
+          .map(
+            (m) => LoreEntry.fromMap(
+              (m['id'] as String?) ?? '',
+              division,
+              Map<String, dynamic>.from(m),
+            ),
+          )
+          .toList();
+      _memLore[division] = list;
+      return list;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> saveLoreEntries(
+    ArchiveDivision division,
+    List<LoreEntry> items,
+  ) async {
+    _memLore[division] = items;
+    if (_isTestBinding) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final payload = items.map((e) => e.toJson()).toList();
+      await prefs.setString(_loreKey(division), jsonEncode(payload));
+    } catch (_) {}
+  }
+}

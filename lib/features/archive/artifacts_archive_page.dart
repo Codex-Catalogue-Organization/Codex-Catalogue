@@ -26,10 +26,23 @@ class ArtifactsArchivePage extends ConsumerStatefulWidget {
       _ArtifactsArchivePageState();
 }
 
-class _ArtifactsArchivePageState extends ConsumerState<ArtifactsArchivePage> {
+class _ArtifactsArchivePageState extends ConsumerState<ArtifactsArchivePage>
+    with AutomaticKeepAliveClientMixin {
   final _searchCtrl = TextEditingController();
   String _query = '';
   _ArchiveSort _sort = _ArchiveSort.number;
+
+  List<Artifact>? _lastSource;
+  String? _lastQuery;
+  _ArchiveSort? _lastSort;
+  List<Artifact> _cachedFiltered = const [];
+
+  List<String>? _lastConfigEras;
+  List<Artifact>? _lastAllArtifacts;
+  List<String> _cachedEras = const [];
+
+  @override
+  bool get wantKeepAlive => true;
 
   @override
   void dispose() {
@@ -44,14 +57,10 @@ class _ArtifactsArchivePageState extends ConsumerState<ArtifactsArchivePage> {
       showTruthGateDialog(
         context,
         onSignUp: () => rootNav.push(
-          MaterialPageRoute(
-            builder: (_) => const AuthScreen(initialSignUp: true),
-          ),
+          buildCodexSlideRoute(const AuthScreen(initialSignUp: true)),
         ),
         onSignIn: () => rootNav.push(
-          MaterialPageRoute(
-            builder: (_) => const AuthScreen(initialSignUp: false),
-          ),
+          buildCodexSlideRoute(const AuthScreen(initialSignUp: false)),
         ),
       );
       return;
@@ -62,12 +71,15 @@ class _ArtifactsArchivePageState extends ConsumerState<ArtifactsArchivePage> {
           .read(firestoreServiceProvider)
           .incrementTruthPoints(user.uid, points: 2);
     }
-    rootNav.push(
-      MaterialPageRoute(builder: (_) => ReaderScreen(artifact: artifact)),
-    );
+    rootNav.push(buildCodexSlideRoute(ReaderScreen(artifact: artifact)));
   }
 
   List<Artifact> _applySearchAndSort(List<Artifact> source) {
+    if (identical(source, _lastSource) &&
+        _query == _lastQuery &&
+        _sort == _lastSort) {
+      return _cachedFiltered;
+    }
     final q = _query.trim().toLowerCase();
     final filtered = q.isEmpty
         ? List<Artifact>.from(source)
@@ -89,10 +101,18 @@ class _ArtifactsArchivePageState extends ConsumerState<ArtifactsArchivePage> {
       case _ArchiveSort.newest:
         filtered.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     }
+    _lastSource = source;
+    _lastQuery = _query;
+    _lastSort = _sort;
+    _cachedFiltered = filtered;
     return filtered;
   }
 
   List<String> _buildDynamicEras(List<String> configEras, List<Artifact> arts) {
+    if (identical(configEras, _lastConfigEras) &&
+        identical(arts, _lastAllArtifacts)) {
+      return _cachedEras;
+    }
     final seen = <String>{};
     final result = <String>[];
 
@@ -116,11 +136,15 @@ class _ArtifactsArchivePageState extends ConsumerState<ArtifactsArchivePage> {
     for (final era in customEras) {
       addEra(era);
     }
+    _lastConfigEras = configEras;
+    _lastAllArtifacts = arts;
+    _cachedEras = result;
     return result;
   }
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final p = context.codex;
     final selectedClass = ref.watch(selectedAnomalyClassProvider);
     final selectedEra = ref.watch(selectedEraProvider);

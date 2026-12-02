@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import '../../models/lore_entry.dart';
+import '../../widgets/codex_components.dart';
 import 'archive_hub_page.dart';
 import 'artifacts_archive_page.dart';
 import 'lore_division_page.dart';
@@ -32,29 +33,7 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
     ArchiveDivision.entities => LoreDivisionPage(division: division),
   };
 
-  PageRoute<void> _buildArchiveRoute(Widget page) {
-    return PageRouteBuilder<void>(
-      transitionDuration: const Duration(milliseconds: 180),
-      reverseTransitionDuration: const Duration(milliseconds: 160),
-      pageBuilder: (_, _, _) => page,
-      transitionsBuilder: (_, animation, secondaryAnimation, child) {
-        final incoming = CurvedAnimation(
-          parent: animation,
-          curve: const Interval(0.30, 1.0, curve: Curves.easeOutCubic),
-        );
-        final outgoing = Tween<double>(begin: 1.0, end: 0.0).animate(
-          CurvedAnimation(
-            parent: secondaryAnimation,
-            curve: const Interval(0.0, 0.35, curve: Curves.easeIn),
-          ),
-        );
-        return FadeTransition(
-          opacity: incoming,
-          child: FadeTransition(opacity: outgoing, child: child),
-        );
-      },
-    );
-  }
+  PageRoute<void> _buildArchiveRoute(Widget page) => buildCodexSlideRoute(page);
 
   @override
   Widget build(BuildContext context) {
