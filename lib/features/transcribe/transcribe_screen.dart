@@ -1,7 +1,9 @@
 import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+
 import '../../core/markup/codex_markup_controller.dart';
 import '../../core/theme/codex_theme.dart';
 import '../../core/theme/codex_tokens.dart';
@@ -36,9 +38,8 @@ class _TranscribeScreenState extends ConsumerState<TranscribeScreen> {
           children: [
             Text(
               'CLAIRVOYANCE STUDIO',
-              style: CodexTypography.screenTitle(
-                p.textPrimary,
-              ).copyWith(letterSpacing: 1.5),
+              style: CodexTypography.screenTitle(p.textPrimary)
+                  .copyWith(letterSpacing: 1.5),
             ),
             Text(
               'Transcribe recovered artifact memories',
@@ -64,9 +65,8 @@ class _TranscribeScreenState extends ConsumerState<TranscribeScreen> {
                       CodexButton(
                         label: 'Sign Up / Sign In to Transcribe',
                         onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) =>
-                                const AuthScreen(initialSignUp: true),
+                          buildCodexSlideRoute(
+                            const AuthScreen(initialSignUp: true),
                           ),
                         ),
                       ),
@@ -94,9 +94,8 @@ class _TranscribeScreenState extends ConsumerState<TranscribeScreen> {
                   children: [
                     Text(
                       'CLAIRVOYANCE STUDIO',
-                      style: CodexTypography.screenTitle(
-                        p.textPrimary,
-                      ).copyWith(letterSpacing: 1.5),
+                      style: CodexTypography.screenTitle(p.textPrimary)
+                          .copyWith(letterSpacing: 1.5),
                     ),
                     Text(
                       'Your memory transcriptions & drafts',
@@ -108,9 +107,9 @@ class _TranscribeScreenState extends ConsumerState<TranscribeScreen> {
               CodexIconPillButton(
                 label: '＋ New',
                 active: true,
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const StudioWizardScreen()),
-                ),
+                onTap: () =>
+                    Navigator.of(context)
+                        .push(buildCodexSlideRoute(const StudioWizardScreen())),
               ),
             ],
           ),
@@ -145,9 +144,7 @@ class _TranscribeScreenState extends ConsumerState<TranscribeScreen> {
                 builder: (context) {
                   final filtered = _statusFilter == null
                       ? value
-                      : value
-                            .where((a) => a.status == _statusFilter)
-                            .toList();
+                      : value.where((a) => a.status == _statusFilter).toList();
                   if (filtered.isEmpty) {
                     return Center(
                       child: ConstrainedBox(
@@ -232,10 +229,8 @@ class _TranscribeScreenState extends ConsumerState<TranscribeScreen> {
                                 child: CodexIconPillButton(
                                   label: 'Edit',
                                   onTap: () => Navigator.of(ctx).push(
-                                    MaterialPageRoute(
-                                      builder: (_) => StudioWizardScreen(
-                                        initialArtifact: item,
-                                      ),
+                                    buildCodexSlideRoute(
+                                      StudioWizardScreen(initialArtifact: item),
                                     ),
                                   ),
                                 ),
@@ -299,9 +294,7 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
     );
     _anomalyClass = init?.anomalyClass;
     _stagedBase64 = init?.stagedImageBase64;
-    _sectionOrder = List.of(
-      init?.sectionOrder ?? kDefaultArtifactSectionOrder,
-    );
+    _sectionOrder = List.of(init?.sectionOrder ?? kDefaultArtifactSectionOrder);
     if (init == null) _restoreLocalDraft();
   }
 
@@ -697,8 +690,7 @@ class _IdentityCard extends StatelessWidget {
             onChanged: (_) => onEraChanged(),
             style: CodexTypography.body(p.textPrimary),
             decoration: const InputDecoration(
-              hintText:
-                  'Enter any era, year, or place (e.g. 1920s London, Outer Rim)...',
+              hintText: 'Enter any era, year, or place (e.g. 1920s London, Outer Rim)...',
             ),
           ),
           if (eraSuggestions.isNotEmpty) ...[

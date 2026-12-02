@@ -1,6 +1,7 @@
 import 'package:firebase_core/firebase_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import 'core/startup/codex_preloader.dart';
 import 'core/theme/codex_theme.dart';
 import 'core/theme/codex_tokens.dart';
@@ -14,6 +15,7 @@ import 'firebase_options.dart';
 import 'models/app_user.dart';
 import 'providers/codex_providers.dart';
 import 'widgets/codex_ambient_shell.dart';
+import 'widgets/codex_components.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -125,23 +127,16 @@ class _CodexRootGateState extends ConsumerState<CodexRootGate> {
     _authRouteOpen = true;
     Navigator.of(context)
         .push(
-          PageRouteBuilder<void>(
-            transitionDuration: const Duration(milliseconds: 220),
-            reverseTransitionDuration: const Duration(milliseconds: 80),
-            pageBuilder: (_, _, _) => AuthScreen(
+          buildCodexSlideRoute<void>(
+            AuthScreen(
               initialSignUp: signUp,
               onSuccess: () {
                 Navigator.of(context).pop();
                 setState(() => _showLanding = false);
               },
             ),
-            transitionsBuilder: (_, animation, _, child) => FadeTransition(
-              opacity: CurvedAnimation(
-                parent: animation,
-                curve: Curves.easeOutCubic,
-              ),
-              child: child,
-            ),
+            duration: const Duration(milliseconds: 220),
+            reverseDuration: const Duration(milliseconds: 80),
           ),
         )
         .whenComplete(() => _authRouteOpen = false);
@@ -251,9 +246,8 @@ class _StartupPreloadVeil extends StatelessWidget {
                 Text(
                   'CODEX CATALOGUE',
                   textAlign: TextAlign.center,
-                  style: CodexTypography.screenTitle(
-                    p.textPrimary,
-                  ).copyWith(fontSize: 20, letterSpacing: 2.2),
+                  style: CodexTypography.screenTitle(p.textPrimary)
+                      .copyWith(fontSize: 20, letterSpacing: 2.2),
                 ),
                 const SizedBox(height: 18),
                 ClipRRect(
@@ -268,9 +262,7 @@ class _StartupPreloadVeil extends StatelessWidget {
                       widthFactor: progress.clamp(0.05, 1.0),
                       child: Container(
                         decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: [violet, p.accent],
-                          ),
+                          gradient: LinearGradient(colors: [violet, p.accent]),
                         ),
                       ),
                     ),
@@ -341,19 +333,15 @@ class _ArcaneNavRail extends StatelessWidget {
                         width: 38,
                         height: 38,
                         fit: BoxFit.contain,
-                        errorBuilder: (_, _, _) => Icon(
-                          Icons.auto_stories,
-                          size: 32,
-                          color: p.accent,
-                        ),
+                        errorBuilder: (_, _, _) =>
+                            Icon(Icons.auto_stories, size: 32, color: p.accent),
                       ),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
                           'CODEX\nCATALOGUE',
-                          style: CodexTypography.dossierTitle(
-                            p.textPrimary,
-                          ).copyWith(fontSize: 13, letterSpacing: 1.4),
+                          style: CodexTypography.dossierTitle(p.textPrimary)
+                              .copyWith(fontSize: 13, letterSpacing: 1.4),
                         ),
                       ),
                     ],
@@ -448,7 +436,9 @@ class _RailNavItemState extends State<_RailNavItem> {
           decoration: BoxDecoration(
             color: active
                 ? p.accent.withValues(alpha: 0.14)
-                : (_hovered ? p.pillSurface.withValues(alpha: 0.55) : Colors.transparent),
+                : (_hovered
+                      ? p.pillSurface.withValues(alpha: 0.55)
+                      : Colors.transparent),
             borderRadius: BorderRadius.circular(8),
             border: Border.all(
               color: active
@@ -462,8 +452,10 @@ class _RailNavItemState extends State<_RailNavItem> {
               const SizedBox(width: 11),
               Text(
                 widget.label,
-                style: CodexTypography.dossierLabel(fg, active: active)
-                    .copyWith(fontSize: 13.5),
+                style: CodexTypography.dossierLabel(
+                  fg,
+                  active: active,
+                ).copyWith(fontSize: 13.5),
               ),
             ],
           ),
@@ -553,10 +545,7 @@ class _NavTab extends StatelessWidget {
               ),
             ),
             Text(glyph, style: TextStyle(fontSize: 18, color: color)),
-            Text(
-              label,
-              style: CodexTypography.navLabel(color, active: active),
-            ),
+            Text(label, style: CodexTypography.navLabel(color, active: active)),
           ],
         ),
       ),
@@ -582,62 +571,111 @@ class _SlidingTabViewport extends StatefulWidget {
 class _SlidingTabViewportState extends State<_SlidingTabViewport>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
+  late final CurvedAnimation _incomingSlideCurve;
+  late final CurvedAnimation _incomingFadeCurve;
+  late final CurvedAnimation _outgoingSlideCurve;
+  late final CurvedAnimation _outgoingFadeCurve;
+
   late int _currentIndex;
   int? _previousIndex;
   double _direction = 1.0;
+  int _transitionToken = 0;
 
   @override
   void initState() {
     super.initState();
     _currentIndex = widget.activeIndex;
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 240),
-    )..addStatusListener((status) {
-        if (status == AnimationStatus.completed && mounted) {
-          setState(() => _previousIndex = null);
-        }
-      });
+    _controller =
+        AnimationController(
+          vsync: this,
+          duration: const Duration(milliseconds: 280),
+        )..addStatusListener((status) {
+          if (status == AnimationStatus.completed && mounted) {
+            setState(() => _previousIndex = null);
+          }
+        });
+    _incomingSlideCurve = CurvedAnimation(
+      parent: _controller,
+      curve: Curves.easeOutCubic,
+    );
+    _incomingFadeCurve = CurvedAnimation(
+      parent: _controller,
+      curve: Curves.easeOut,
+    );
+    _outgoingSlideCurve = CurvedAnimation(
+      parent: _controller,
+      curve: Curves.easeInCubic,
+    );
+    _outgoingFadeCurve = CurvedAnimation(
+      parent: _controller,
+      curve: Curves.easeIn,
+    );
   }
 
   @override
   void didUpdateWidget(covariant _SlidingTabViewport oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.activeIndex != _currentIndex) {
-      _direction = widget.activeIndex > _currentIndex ? 1.0 : -1.0;
-      _previousIndex = _currentIndex;
+      final disableAnimations =
+          MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+
+      if (disableAnimations) {
+        _transitionToken++;
+        _previousIndex = null;
+        _currentIndex = widget.activeIndex;
+        _controller.value = 1.0;
+        return;
+      }
+
+      final previousIndex = _currentIndex;
+      _direction = widget.activeIndex > previousIndex ? 1.0 : -1.0;
+      _previousIndex = previousIndex;
       _currentIndex = widget.activeIndex;
-      _controller.forward(from: 0.0);
+
+      // Mount and lay out the incoming tab at its off-screen start offset first,
+      // then start the controller on the next frame so Web/Edge doesn't burn
+      // transition time on first-frame layout/rasterization.
+      _controller.stop();
+      _controller.value = 0.0;
+      final token = ++_transitionToken;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || token != _transitionToken) return;
+        _controller.forward(from: 0.0);
+      });
     }
   }
 
   @override
   void dispose() {
+    _incomingSlideCurve.dispose();
+    _incomingFadeCurve.dispose();
+    _outgoingSlideCurve.dispose();
+    _outgoingFadeCurve.dispose();
     _controller.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final isAnimating = _previousIndex != null && _controller.isAnimating;
+    final isAnimating =
+        _previousIndex != null &&
+        (_controller.isAnimating || _controller.value < 1.0);
     final incomingSlide = Tween<Offset>(
       begin: Offset(_direction, 0.0),
       end: Offset.zero,
-    ).animate(
-      CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic),
-    );
-    final incomingFade = Tween<double>(begin: 0.85, end: 1.0).animate(
-      CurvedAnimation(parent: _controller, curve: Curves.easeOut),
-    );
+    ).animate(_incomingSlideCurve);
+    final incomingFade = Tween<double>(
+      begin: 0.85,
+      end: 1.0,
+    ).animate(_incomingFadeCurve);
     final outgoingSlide = Tween<Offset>(
       begin: Offset.zero,
       end: Offset(-_direction * 0.35, 0.0),
-    ).animate(
-      CurvedAnimation(parent: _controller, curve: Curves.easeInCubic),
-    );
-    final outgoingFade = Tween<double>(begin: 1.0, end: 0.0).animate(
-      CurvedAnimation(parent: _controller, curve: Curves.easeIn),
-    );
+    ).animate(_outgoingSlideCurve);
+    final outgoingFade = Tween<double>(
+      begin: 1.0,
+      end: 0.0,
+    ).animate(_outgoingFadeCurve);
 
     return ClipRect(
       child: Stack(

@@ -7,46 +7,114 @@ import '../models/artifact.dart';
 /// Builds a smooth horizontal slide + subtle fade route with ease-in / ease-out curves.
 PageRoute<T> buildCodexSlideRoute<T>(
   Widget page, {
-  Duration duration = const Duration(milliseconds: 260),
-  Duration reverseDuration = const Duration(milliseconds: 220),
+  Duration duration = const Duration(milliseconds: 300),
+  Duration reverseDuration = const Duration(milliseconds: 250),
 }) {
   return PageRouteBuilder<T>(
     transitionDuration: duration,
     reverseTransitionDuration: reverseDuration,
     pageBuilder: (_, _, _) => page,
-    transitionsBuilder: (_, animation, secondaryAnimation, child) {
-      final slideIn = Tween<Offset>(
-        begin: const Offset(1.0, 0.0),
-        end: Offset.zero,
-      ).animate(
-        CurvedAnimation(
-          parent: animation,
-          curve: Curves.easeOutCubic,
-          reverseCurve: Curves.easeInCubic,
-        ),
-      );
-      final fadeIn = Tween<double>(begin: 0.86, end: 1.0).animate(
-        CurvedAnimation(parent: animation, curve: Curves.easeOut),
-      );
-      final slideOut = Tween<Offset>(
-        begin: Offset.zero,
-        end: const Offset(-0.22, 0.0),
-      ).animate(
-        CurvedAnimation(
-          parent: secondaryAnimation,
-          curve: Curves.easeInOutCubic,
-        ),
-      );
-
-      return SlideTransition(
-        position: slideOut,
-        child: SlideTransition(
-          position: slideIn,
-          child: FadeTransition(opacity: fadeIn, child: child),
-        ),
+    transitionsBuilder: (context, animation, secondaryAnimation, child) {
+      if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
+        return child;
+      }
+      return _CodexSlideTransition(
+        animation: animation,
+        secondaryAnimation: secondaryAnimation,
+        child: child,
       );
     },
   );
+}
+
+class _CodexSlideTransition extends StatefulWidget {
+  const _CodexSlideTransition({
+    required this.animation,
+    required this.secondaryAnimation,
+    required this.child,
+  });
+
+  final Animation<double> animation;
+  final Animation<double> secondaryAnimation;
+  final Widget child;
+
+  @override
+  State<_CodexSlideTransition> createState() => _CodexSlideTransitionState();
+}
+
+class _CodexSlideTransitionState extends State<_CodexSlideTransition> {
+  late CurvedAnimation _slideInCurve;
+  late CurvedAnimation _fadeInCurve;
+  late CurvedAnimation _slideOutCurve;
+
+  @override
+  void initState() {
+    super.initState();
+    _initCurves();
+  }
+
+  void _initCurves() {
+    _slideInCurve = CurvedAnimation(
+      parent: widget.animation,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+    _fadeInCurve = CurvedAnimation(
+      parent: widget.animation,
+      curve: Curves.easeOut,
+      reverseCurve: Curves.easeIn,
+    );
+    _slideOutCurve = CurvedAnimation(
+      parent: widget.secondaryAnimation,
+      curve: Curves.easeInOutCubic,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant _CodexSlideTransition oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.animation != widget.animation ||
+        oldWidget.secondaryAnimation != widget.secondaryAnimation) {
+      _disposeCurves();
+      _initCurves();
+    }
+  }
+
+  void _disposeCurves() {
+    _slideInCurve.dispose();
+    _fadeInCurve.dispose();
+    _slideOutCurve.dispose();
+  }
+
+  @override
+  void dispose() {
+    _disposeCurves();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final slideIn = Tween<Offset>(
+      begin: const Offset(1.0, 0.0),
+      end: Offset.zero,
+    ).animate(_slideInCurve);
+    final fadeIn = Tween<double>(
+      begin: 0.86,
+      end: 1.0,
+    ).animate(_fadeInCurve);
+    final slideOut = Tween<Offset>(
+      begin: Offset.zero,
+      end: const Offset(-0.22, 0.0),
+    ).animate(_slideOutCurve);
+
+    return SlideTransition(
+      position: slideOut,
+      child: SlideTransition(
+        position: slideIn,
+        child: FadeTransition(opacity: fadeIn, child: widget.child),
+      ),
+    );
+  }
 }
 
 void showCodexToast(BuildContext context, String message) {

@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+
 import '../../core/theme/codex_theme.dart';
 import '../../core/theme/codex_tokens.dart';
 import '../../models/lore_entry.dart';
@@ -36,11 +37,8 @@ class ArchiveHubPage extends ConsumerWidget {
                   width: 36,
                   height: 36,
                   fit: BoxFit.contain,
-                  errorBuilder: (_, _, _) => Icon(
-                    Icons.auto_stories,
-                    size: 28,
-                    color: p.accent,
-                  ),
+                  errorBuilder: (_, _, _) =>
+                      Icon(Icons.auto_stories, size: 28, color: p.accent),
                 ),
               ),
               const SizedBox(width: 10),
@@ -50,9 +48,8 @@ class ArchiveHubPage extends ConsumerWidget {
                   children: [
                     Text(
                       'GRAND ARCHIVE',
-                      style: CodexTypography.screenTitle(
-                        p.textPrimary,
-                      ).copyWith(letterSpacing: 1.5),
+                      style: CodexTypography.screenTitle(p.textPrimary)
+                          .copyWith(letterSpacing: 1.5),
                     ),
                     Text(
                       'Select a division of the Codex Catalogue',
@@ -65,9 +62,7 @@ class ArchiveHubPage extends ConsumerWidget {
                 CodexIconPillButton(
                   label: 'Guest · Sign Up',
                   onTap: () => Navigator.of(context, rootNavigator: true).push(
-                    MaterialPageRoute(
-                      builder: (_) => const AuthScreen(initialSignUp: true),
-                    ),
+                    buildCodexSlideRoute(const AuthScreen(initialSignUp: true)),
                   ),
                 )
               else
@@ -231,9 +226,7 @@ class _DivisionPortalCardState extends State<_DivisionPortalCard> {
             ),
             borderRadius: BorderRadius.circular(10),
             border: Border.all(
-              color: _hovered
-                  ? Color.lerp(p.border, glow, 0.65)!
-                  : p.border,
+              color: _hovered ? Color.lerp(p.border, glow, 0.65)! : p.border,
             ),
             boxShadow: [
               BoxShadow(
@@ -306,9 +299,8 @@ class _DivisionPortalCardState extends State<_DivisionPortalCard> {
                         const SizedBox(height: 14),
                         Text(
                           div.label,
-                          style: CodexTypography.cardTitle(
-                            p.textPrimary,
-                          ).copyWith(fontSize: 21),
+                          style: CodexTypography.cardTitle(p.textPrimary)
+                              .copyWith(fontSize: 21),
                         ),
                         const SizedBox(height: 5),
                         Text(

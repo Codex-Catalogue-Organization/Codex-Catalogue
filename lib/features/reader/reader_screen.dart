@@ -1,8 +1,10 @@
 import 'dart:io';
 import 'dart:ui';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../core/markup/codex_markup.dart';
 import '../../core/theme/codex_theme.dart';
 import '../../core/theme/codex_tokens.dart';
@@ -34,12 +36,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     final vaultMap = ref.watch(vaultProvider);
     final user = ref.watch(currentUserProvider).valueOrNull;
 
-    final liveArtifactStream =
-        ref.watch(firebaseReadyProvider)
-            ? ref
-                .watch(firestoreServiceProvider)
-                .watchArtifactById(widget.artifact.id)
-            : Stream.value(widget.artifact);
+    final liveArtifactStream = ref.watch(firebaseReadyProvider)
+        ? ref
+              .watch(firestoreServiceProvider)
+              .watchArtifactById(widget.artifact.id)
+        : Stream.value(widget.artifact);
 
     return Theme(
       data: CodexTheme.build(readerMode),
@@ -70,126 +71,133 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            CodexIconPillButton(
-                              label: '‹ Archive',
-                              onTap: () => Navigator.of(context).pop(),
-                            ),
-                            Row(
-                              children: [
-                                CodexIconPillButton(
-                                  label: isBookmarked ? '★' : '☆',
-                                  active: isBookmarked,
-                                  onTap: () async {
-                                    final next = await ref
-                                        .read(vaultProvider.notifier)
-                                        .toggleBookmark(art);
-                                    if (user != null &&
-                                        ref.read(firebaseReadyProvider)) {
-                                      await ref
-                                          .read(firestoreServiceProvider)
-                                          .toggleUserBookmark(
-                                            userId: user.uid,
-                                            artifactId: art.id,
-                                            bookmark: next,
-                                          );
-                                    }
-                                    if (context.mounted) {
-                                      showCodexToast(
-                                        context,
-                                        next
-                                            ? 'Bookmarked'
-                                            : 'Removed bookmark',
-                                      );
-                                    }
-                                  },
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  CodexIconPillButton(
+                                    label: '‹ Archive',
+                                    onTap: () => Navigator.of(context).pop(),
+                                  ),
+                                  Row(
+                                    children: [
+                                      CodexIconPillButton(
+                                        label: isBookmarked ? '★' : '☆',
+                                        active: isBookmarked,
+                                        onTap: () async {
+                                          final next = await ref
+                                              .read(vaultProvider.notifier)
+                                              .toggleBookmark(art);
+                                          if (user != null &&
+                                              ref.read(firebaseReadyProvider)) {
+                                            await ref
+                                                .read(firestoreServiceProvider)
+                                                .toggleUserBookmark(
+                                                  userId: user.uid,
+                                                  artifactId: art.id,
+                                                  bookmark: next,
+                                                );
+                                          }
+                                          if (context.mounted) {
+                                            showCodexToast(
+                                              context,
+                                              next
+                                                  ? 'Bookmarked'
+                                                  : 'Removed bookmark',
+                                            );
+                                          }
+                                        },
+                                      ),
+                                      const SizedBox(width: 6),
+                                      CodexIconPillButton(
+                                        label: '⇩',
+                                        active: isOffline,
+                                        onTap: () async {
+                                          final next = await ref
+                                              .read(vaultProvider.notifier)
+                                              .toggleOffline(art);
+                                          if (context.mounted) {
+                                            showCodexToast(
+                                              context,
+                                              next
+                                                  ? 'Saved for offline reading'
+                                                  : 'Removed offline copy',
+                                            );
+                                          }
+                                        },
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 14),
+                              _DossierHeaderCard(artifact: art),
+                              for (final section in art.sectionOrder)
+                                _OrderedSectionBlock(
+                                  section: section,
+                                  artifact: art,
+                                  fontSize: fontSize,
+                                  localImagePath: vaultEntry?.localImagePath,
+                                  onLinkTap: (link) =>
+                                      navigateToCodexLog(context, ref, link),
                                 ),
-                                const SizedBox(width: 6),
-                                CodexIconPillButton(
-                                  label: '⇩',
-                                  active: isOffline,
-                                  onTap: () async {
-                                    final next = await ref
-                                        .read(vaultProvider.notifier)
-                                        .toggleOffline(art);
-                                    if (context.mounted) {
-                                      showCodexToast(
-                                        context,
-                                        next
-                                            ? 'Saved for offline reading'
-                                            : 'Removed offline copy',
-                                      );
-                                    }
-                                  },
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-                        _DossierHeaderCard(artifact: art),
-                        for (final section in art.sectionOrder)
-                          _OrderedSectionBlock(
-                            section: section,
-                            artifact: art,
-                            fontSize: fontSize,
-                            localImagePath: vaultEntry?.localImagePath,
-                            onLinkTap: (link) =>
-                                navigateToCodexLog(context, ref, link),
+                              const SizedBox(height: 16),
+                              _VoteBar(artifact: art, userId: user?.uid),
+                            ],
                           ),
-                        const SizedBox(height: 16),
-                        _VoteBar(artifact: art, userId: user?.uid),
-                      ],
-                    ),
                         ),
                       ),
                     ),
-                  Positioned(
-                    left: 16,
-                    right: 16,
-                    bottom: 14,
-                    child: Center(
-                      child: CodexReaderToolbar(
-                        activeMode: readerMode,
-                        onDecreaseFont: () {
-                          final next =
-                              fontSize >= 21 ? 17.0 : (fontSize <= 13 ? 13.0 : 13.0);
-                          ref.read(readerFontSizeProvider.notifier).state = next;
-                        },
-                        onIncreaseFont: () {
-                          final next =
-                              fontSize <= 13 ? 17.0 : (fontSize >= 21 ? 21.0 : 21.0);
-                          ref.read(readerFontSizeProvider.notifier).state = next;
-                        },
-                        onSelectMode: (m) =>
-                            ref
-                                .read(readerThemeOverrideProvider.notifier)
-                                .state = m,
+                    Positioned(
+                      left: 16,
+                      right: 16,
+                      bottom: 14,
+                      child: Center(
+                        child: CodexReaderToolbar(
+                          activeMode: readerMode,
+                          onDecreaseFont: () {
+                            final next = fontSize >= 21
+                                ? 17.0
+                                : (fontSize <= 13 ? 13.0 : 13.0);
+                            ref.read(readerFontSizeProvider.notifier).state =
+                                next;
+                          },
+                          onIncreaseFont: () {
+                            final next = fontSize <= 13
+                                ? 17.0
+                                : (fontSize >= 21 ? 21.0 : 21.0);
+                            ref.read(readerFontSizeProvider.notifier).state =
+                                next;
+                          },
+                          onSelectMode: (m) =>
+                              ref
+                                      .read(
+                                        readerThemeOverrideProvider.notifier,
+                                      )
+                                      .state =
+                                  m,
+                        ),
                       ),
                     ),
-                  ),
-                  if (showFlagged)
-                    Positioned.fill(
-                      child: _FlaggedAnomalyOverlay(
-                        rating: art.rating,
-                        canRevise: canRevise,
-                        onProceed: () =>
-                            setState(() => _bypassFlagOverlay = true),
-                        onRevise: () {
-                          Navigator.of(context).pushReplacement(
-                            MaterialPageRoute(
-                              builder: (_) =>
-                                  StudioWizardScreen(initialArtifact: art),
-                            ),
-                          );
-                        },
-                        onBack: () => Navigator.of(context).pop(),
+                    if (showFlagged)
+                      Positioned.fill(
+                        child: _FlaggedAnomalyOverlay(
+                          rating: art.rating,
+                          canRevise: canRevise,
+                          onProceed: () =>
+                              setState(() => _bypassFlagOverlay = true),
+                          onRevise: () {
+                            Navigator.of(context).pushReplacement(
+                              buildCodexSlideRoute<void>(
+                                StudioWizardScreen(initialArtifact: art),
+                              ),
+                            );
+                          },
+                          onBack: () => Navigator.of(context).pop(),
+                        ),
                       ),
-                    ),
-                ],
-              ),
+                  ],
+                ),
               ),
             ),
           );
@@ -263,29 +271,30 @@ class _OrderedSectionBlock extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = context.codex;
     return switch (section) {
-      ArtifactSection.description => artifact.description.trim().isEmpty
-          ? const SizedBox.shrink()
-          : Padding(
-              padding: const EdgeInsets.only(top: 14),
-              child: CodexSectionCard(
-                padding: const EdgeInsets.all(14),
-                glowColor: artifact.anomalyClass.color,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'LOG DESCRIPTION',
-                      style: CodexTypography.artifactId(p.accent),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      artifact.description.trim(),
-                      style: CodexTypography.body(p.textPrimary),
-                    ),
-                  ],
+      ArtifactSection.description =>
+        artifact.description.trim().isEmpty
+            ? const SizedBox.shrink()
+            : Padding(
+                padding: const EdgeInsets.only(top: 14),
+                child: CodexSectionCard(
+                  padding: const EdgeInsets.all(14),
+                  glowColor: artifact.anomalyClass.color,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'LOG DESCRIPTION',
+                        style: CodexTypography.artifactId(p.accent),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        artifact.description.trim(),
+                        style: CodexTypography.body(p.textPrimary),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
       ArtifactSection.illustration => Padding(
         padding: const EdgeInsets.only(top: 14),
         child: _RelicVisualFrame(
@@ -424,12 +433,11 @@ class _VoteBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.codex;
     final ready = ref.watch(firebaseReadyProvider);
-    final voteStream =
-        ready && userId != null
-            ? ref
-                .watch(firestoreServiceProvider)
-                .watchUserVote(artifact.id, userId!)
-            : Stream.value(0);
+    final voteStream = ready && userId != null
+        ? ref
+              .watch(firestoreServiceProvider)
+              .watchUserVote(artifact.id, userId!)
+        : Stream.value(0);
 
     return StreamBuilder<int>(
       stream: voteStream,
@@ -451,11 +459,13 @@ class _VoteBar extends ConsumerWidget {
                   active: myVote == 1,
                   onTap: () {
                     if (userId != null && ready) {
-                      ref.read(firestoreServiceProvider).castVote(
-                        artifactId: artifact.id,
-                        userId: userId!,
-                        voteValue: 1,
-                      );
+                      ref
+                          .read(firestoreServiceProvider)
+                          .castVote(
+                            artifactId: artifact.id,
+                            userId: userId!,
+                            voteValue: 1,
+                          );
                     }
                   },
                 ),
@@ -465,11 +475,13 @@ class _VoteBar extends ConsumerWidget {
                   active: myVote == -1,
                   onTap: () {
                     if (userId != null && ready) {
-                      ref.read(firestoreServiceProvider).castVote(
-                        artifactId: artifact.id,
-                        userId: userId!,
-                        voteValue: -1,
-                      );
+                      ref
+                          .read(firestoreServiceProvider)
+                          .castVote(
+                            artifactId: artifact.id,
+                            userId: userId!,
+                            voteValue: -1,
+                          );
                     }
                   },
                 ),

@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+
 import '../../core/theme/codex_theme.dart';
 import '../../core/theme/codex_tokens.dart';
 import '../../providers/codex_providers.dart';
@@ -60,9 +61,8 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
                   children: [
                     Text(
                       'PERSONAL VAULT',
-                      style: CodexTypography.screenTitle(
-                        p.textPrimary,
-                      ).copyWith(letterSpacing: 1.5),
+                      style: CodexTypography.screenTitle(p.textPrimary)
+                          .copyWith(letterSpacing: 1.5),
                     ),
                     Text(
                       'Local bookmarks & offline memory transcripts',
@@ -161,24 +161,21 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
                             showTruthGateDialog(
                               ctx,
                               onSignUp: () => Navigator.of(ctx).push(
-                                MaterialPageRoute(
-                                  builder: (_) =>
-                                      const AuthScreen(initialSignUp: true),
+                                buildCodexSlideRoute(
+                                  const AuthScreen(initialSignUp: true),
                                 ),
                               ),
                               onSignIn: () => Navigator.of(ctx).push(
-                                MaterialPageRoute(
-                                  builder: (_) =>
-                                      const AuthScreen(initialSignUp: false),
+                                buildCodexSlideRoute(
+                                  const AuthScreen(initialSignUp: false),
                                 ),
                               ),
                             );
                             return;
                           }
                           Navigator.of(ctx).push(
-                            MaterialPageRoute(
-                              builder: (_) =>
-                                  ReaderScreen(artifact: entry.artifact),
+                            buildCodexSlideRoute(
+                              ReaderScreen(artifact: entry.artifact),
                             ),
                           );
                         },

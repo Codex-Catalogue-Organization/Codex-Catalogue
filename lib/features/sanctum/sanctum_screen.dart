@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+
 import '../../core/theme/codex_theme.dart';
 import '../../core/theme/codex_tokens.dart';
 import '../../providers/codex_providers.dart';
@@ -11,11 +12,7 @@ import '../auth/auth_screen.dart';
 import '../council/council_screen.dart';
 
 class SanctumScreen extends ConsumerStatefulWidget {
-  const SanctumScreen({
-    super.key,
-    this.onShowLanding,
-    this.onSignedOut,
-  });
+  const SanctumScreen({super.key, this.onShowLanding, this.onSignedOut});
 
   final VoidCallback? onShowLanding;
   final VoidCallback? onSignedOut;
@@ -53,14 +50,16 @@ class _SanctumScreenState extends ConsumerState<SanctumScreen> {
   }
 
   Future<void> _saveGithubConfig() async {
-    await ref.read(githubImageServiceProvider).saveLocalConfig(
-      GithubConfig(
-        owner: _ownerCtrl.text,
-        repo: _repoCtrl.text,
-        branch: _branchCtrl.text.isEmpty ? 'main' : _branchCtrl.text,
-        pat: _patCtrl.text,
-      ),
-    );
+    await ref
+        .read(githubImageServiceProvider)
+        .saveLocalConfig(
+          GithubConfig(
+            owner: _ownerCtrl.text,
+            repo: _repoCtrl.text,
+            branch: _branchCtrl.text.isEmpty ? 'main' : _branchCtrl.text,
+            pat: _patCtrl.text,
+          ),
+        );
     if (mounted) showCodexToast(context, 'GitHub asset config saved');
   }
 
@@ -112,9 +111,8 @@ class _SanctumScreenState extends ConsumerState<SanctumScreen> {
         children: [
           Text(
             'SANCTUM',
-            style: CodexTypography.screenTitle(
-              p.textPrimary,
-            ).copyWith(letterSpacing: 1.5),
+            style: CodexTypography.screenTitle(p.textPrimary)
+                .copyWith(letterSpacing: 1.5),
           ),
           Text(
             'Seeker dossier, theme & council access',
@@ -248,9 +246,9 @@ class _SanctumScreenState extends ConsumerState<SanctumScreen> {
           if (user != null && user.role.isCouncil) ...[
             CodexButton(
               label: "Open Puppeteer's Council",
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const CouncilScreen()),
-              ),
+              onTap: () =>
+                  Navigator.of(context)
+                      .push(buildCodexSlideRoute(const CouncilScreen())),
             ),
             const SizedBox(height: 14),
             CodexSectionCard(
@@ -280,7 +278,9 @@ class _SanctumScreenState extends ConsumerState<SanctumScreen> {
                   TextField(
                     controller: _branchCtrl,
                     style: CodexTypography.body(p.textPrimary),
-                    decoration: const InputDecoration(hintText: 'Branch (main)'),
+                    decoration: const InputDecoration(
+                      hintText: 'Branch (main)',
+                    ),
                   ),
                   const SizedBox(height: 8),
                   TextField(
@@ -315,18 +315,10 @@ class _SanctumScreenState extends ConsumerState<SanctumScreen> {
             CodexButton(
               label: 'Sign Up / Sign In',
               onTap: () => Navigator.of(context).push(
-                PageRouteBuilder<void>(
-                  transitionDuration: const Duration(milliseconds: 220),
-                  reverseTransitionDuration: const Duration(milliseconds: 80),
-                  pageBuilder: (_, _, _) => const AuthScreen(initialSignUp: true),
-                  transitionsBuilder: (_, animation, _, child) =>
-                      FadeTransition(
-                        opacity: CurvedAnimation(
-                          parent: animation,
-                          curve: Curves.easeOutCubic,
-                        ),
-                        child: child,
-                      ),
+                buildCodexSlideRoute<void>(
+                  const AuthScreen(initialSignUp: true),
+                  duration: const Duration(milliseconds: 220),
+                  reverseDuration: const Duration(milliseconds: 80),
                 ),
               ),
             ),
@@ -369,7 +361,10 @@ class _InfoRow extends StatelessWidget {
           child: Text(label, style: CodexTypography.dossierLabel(p.textMuted)),
         ),
         Expanded(
-          child: Text(value, style: CodexTypography.dossierLabel(p.textPrimary)),
+          child: Text(
+            value,
+            style: CodexTypography.dossierLabel(p.textPrimary),
+          ),
         ),
       ],
     );
