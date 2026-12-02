@@ -3,16 +3,22 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../core/markup/codex_markup.dart';
 import '../../core/theme/codex_theme.dart';
 import '../../core/theme/codex_tokens.dart';
+import '../../models/lore_config.dart';
+import '../../models/lore_entry.dart';
+import '../../providers/codex_providers.dart';
 import '../../widgets/floating_runes_overlay.dart';
+import '../archive/codex_link_navigator.dart';
 import 'arcane_backdrop.dart';
+import 'codex_landing_copy.dart';
 import 'ethereal_mist_overlay.dart';
 import 'floating_letters_text.dart';
-import 'landing_placeholders.dart';
 
-class LandingScreen extends StatefulWidget {
+class LandingScreen extends ConsumerStatefulWidget {
   const LandingScreen({
     super.key,
     required this.onEnterArchive,
@@ -25,10 +31,10 @@ class LandingScreen extends StatefulWidget {
   final VoidCallback onSignIn;
 
   @override
-  State<LandingScreen> createState() => _LandingScreenState();
+  ConsumerState<LandingScreen> createState() => _LandingScreenState();
 }
 
-class _LandingScreenState extends State<LandingScreen>
+class _LandingScreenState extends ConsumerState<LandingScreen>
     with SingleTickerProviderStateMixin {
   late final LandingAtmosphereController _atmosphere;
   late final ScrollController _scrollController;
@@ -129,9 +135,79 @@ class _LandingScreenState extends State<LandingScreen>
     super.dispose();
   }
 
+  List<FeaturedChapterEntry> _resolveFeaturedSlides(LoreConfig config) {
+    final configured = config.featuredChapters;
+    if (configured.isEmpty) return const [];
+
+    final artifacts = ref.watch(approvedArtifactsProvider).valueOrNull;
+    final realms = ref
+        .watch(loreDivisionEntriesProvider(ArchiveDivision.realms))
+        .valueOrNull;
+    final gois = ref
+        .watch(loreDivisionEntriesProvider(ArchiveDivision.groupsOfInterest))
+        .valueOrNull;
+    final entities = ref
+        .watch(loreDivisionEntriesProvider(ArchiveDivision.entities))
+        .valueOrNull;
+
+    return [
+      for (final entry in configured)
+        _hydrateFeaturedEntry(
+          entry,
+          artifacts: artifacts,
+          realms: realms,
+          gois: gois,
+          entities: entities,
+        ),
+    ];
+  }
+
+  FeaturedChapterEntry _hydrateFeaturedEntry(
+    FeaturedChapterEntry entry, {
+    required List<dynamic>? artifacts,
+    required List<LoreEntry>? realms,
+    required List<LoreEntry>? gois,
+    required List<LoreEntry>? entities,
+  }) {
+    if (entry.division == ArchiveDivision.artifacts && artifacts != null) {
+      for (final a in artifacts) {
+        if (a.id == entry.entryId) return FeaturedChapterEntry.fromArtifact(a);
+      }
+      return entry;
+    }
+    final pool = switch (entry.division) {
+      ArchiveDivision.realms => realms,
+      ArchiveDivision.groupsOfInterest => gois,
+      ArchiveDivision.entities => entities,
+      ArchiveDivision.artifacts => null,
+    };
+    if (pool != null) {
+      for (final l in pool) {
+        if (l.id == entry.entryId) return FeaturedChapterEntry.fromLoreEntry(l);
+      }
+    }
+    return entry;
+  }
+
+  Future<void> _onInspectSlide(FeaturedChapterEntry slide) async {
+    final user = ref.read(currentUserProvider).valueOrNull;
+    if (user == null) {
+      widget.onEnterArchive();
+      return;
+    }
+    await navigateToCodexLog(
+      context,
+      ref,
+      CodexLogLink(division: slide.division, entryId: slide.entryId),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.codex;
+    final loreConfig =
+        ref.watch(loreConfigProvider).valueOrNull ?? const LoreConfig();
+    final featuredSlides = _resolveFeaturedSlides(loreConfig);
     return Scaffold(
       backgroundColor: p.background,
       body: Stack(
@@ -219,7 +295,7 @@ class _LandingScreenState extends State<LandingScreen>
                               ),
                             ),
                           ),
-                          if (kPlaceholderFeaturedChapters.isNotEmpty) ...[
+                          if (featuredSlides.isNotEmpty) ...[
                             const SizedBox(height: 24),
                             Container(
                               key: _sliderKey,
@@ -234,8 +310,8 @@ class _LandingScreenState extends State<LandingScreen>
                                   duration: const Duration(milliseconds: 560),
                                   curve: Curves.easeOutCubic,
                                   child: _FeaturedChaptersSlider(
-                                    slides: kPlaceholderFeaturedChapters,
-                                    onTapSlide: widget.onEnterArchive,
+                                    slides: featuredSlides,
+                                    onTapSlide: _onInspectSlide,
                                   ),
                                 ),
                               ),
@@ -914,7 +990,7 @@ class _DescriptionSection extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           FloatingLettersText(
-            text: kLandingDescriptionPlaceholder,
+            text: kCodexBriefDescription,
             style: CodexTypography.transcript(p.textPrimary, fontSize: 16),
             glowColor: violet,
             revealed: revealed,
@@ -931,8 +1007,8 @@ class _FeaturedChaptersSlider extends StatefulWidget {
     required this.onTapSlide,
   });
 
-  final List<FeaturedChapterSlide> slides;
-  final VoidCallback onTapSlide;
+  final List<FeaturedChapterEntry> slides;
+  final ValueChanged<FeaturedChapterEntry> onTapSlide;
 
   @override
   State<_FeaturedChaptersSlider> createState() =>
@@ -950,6 +1026,23 @@ class _FeaturedChaptersSliderState extends State<_FeaturedChaptersSlider> {
   void initState() {
     super.initState();
     _pageController = PageController(viewportFraction: 0.92);
+    _syncAutoPlayTimer();
+  }
+
+  @override
+  void didUpdateWidget(covariant _FeaturedChaptersSlider oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_currentIndex >= widget.slides.length && widget.slides.isNotEmpty) {
+      _currentIndex = widget.slides.length - 1;
+    }
+    if (oldWidget.slides.length != widget.slides.length) {
+      _syncAutoPlayTimer();
+    }
+  }
+
+  void _syncAutoPlayTimer() {
+    _autoPlayTimer?.cancel();
+    _autoPlayTimer = null;
     if (widget.slides.length > 1) {
       _autoPlayTimer = Timer.periodic(
         const Duration(seconds: 5),
@@ -1050,7 +1143,7 @@ class _FeaturedChaptersSliderState extends State<_FeaturedChaptersSlider> {
                     padding: const EdgeInsets.only(right: 10),
                     child: _FeaturedChapterCard(
                       slide: slide,
-                      onTap: widget.onTapSlide,
+                      onTap: () => widget.onTapSlide(slide),
                     ),
                   );
                 },
@@ -1113,12 +1206,13 @@ class _SliderArrowButton extends StatelessWidget {
 class _FeaturedChapterCard extends StatelessWidget {
   const _FeaturedChapterCard({required this.slide, required this.onTap});
 
-  final FeaturedChapterSlide slide;
+  final FeaturedChapterEntry slide;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final p = context.codex;
+    final accent = slide.accentColor;
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(8),
@@ -1132,18 +1226,18 @@ class _FeaturedChapterCard extends StatelessWidget {
               p.surface.withValues(alpha: 0.88),
               Color.lerp(
                 p.surface,
-                slide.anomalyClass.color,
+                accent,
                 0.08,
               )!.withValues(alpha: 0.88),
             ],
           ),
           borderRadius: BorderRadius.circular(8),
           border: Border.all(
-            color: Color.lerp(p.border, slide.anomalyClass.color, 0.30)!,
+            color: Color.lerp(p.border, accent, 0.30)!,
           ),
           boxShadow: [
             BoxShadow(
-              color: slide.anomalyClass.color.withValues(alpha: 0.14),
+              color: accent.withValues(alpha: 0.14),
               blurRadius: 16,
               spreadRadius: 0.5,
             ),
@@ -1155,10 +1249,10 @@ class _FeaturedChapterCard extends StatelessWidget {
             Container(
               width: 4,
               decoration: BoxDecoration(
-                color: slide.anomalyClass.color,
+                color: accent,
                 boxShadow: [
                   BoxShadow(
-                    color: slide.anomalyClass.color.withValues(alpha: 0.65),
+                    color: accent.withValues(alpha: 0.65),
                     blurRadius: 8,
                   ),
                 ],

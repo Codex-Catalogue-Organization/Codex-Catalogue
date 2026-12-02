@@ -3,12 +3,14 @@ import 'package:material_ui/material_ui.dart';
 import '../core/theme/codex_theme.dart';
 import '../core/theme/codex_tokens.dart';
 import '../models/artifact.dart';
+import 'codex_page_transition.dart';
 
-/// Builds a smooth horizontal slide + subtle fade route with ease-in / ease-out curves.
+/// Builds a cached arcane book-page-turn route with 3D leaf unfold, runic
+/// seam sweep, and RepaintBoundary/TickerMode optimization.
 PageRoute<T> buildCodexSlideRoute<T>(
   Widget page, {
   Duration duration = const Duration(milliseconds: 300),
-  Duration reverseDuration = const Duration(milliseconds: 250),
+  Duration reverseDuration = const Duration(milliseconds: 260),
 }) {
   return PageRouteBuilder<T>(
     transitionDuration: duration,
@@ -18,103 +20,13 @@ PageRoute<T> buildCodexSlideRoute<T>(
       if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
         return child;
       }
-      return _CodexSlideTransition(
+      return CodexPageTurnTransition(
         animation: animation,
         secondaryAnimation: secondaryAnimation,
         child: child,
       );
     },
   );
-}
-
-class _CodexSlideTransition extends StatefulWidget {
-  const _CodexSlideTransition({
-    required this.animation,
-    required this.secondaryAnimation,
-    required this.child,
-  });
-
-  final Animation<double> animation;
-  final Animation<double> secondaryAnimation;
-  final Widget child;
-
-  @override
-  State<_CodexSlideTransition> createState() => _CodexSlideTransitionState();
-}
-
-class _CodexSlideTransitionState extends State<_CodexSlideTransition> {
-  late CurvedAnimation _slideInCurve;
-  late CurvedAnimation _fadeInCurve;
-  late CurvedAnimation _slideOutCurve;
-
-  @override
-  void initState() {
-    super.initState();
-    _initCurves();
-  }
-
-  void _initCurves() {
-    _slideInCurve = CurvedAnimation(
-      parent: widget.animation,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
-    );
-    _fadeInCurve = CurvedAnimation(
-      parent: widget.animation,
-      curve: Curves.easeOut,
-      reverseCurve: Curves.easeIn,
-    );
-    _slideOutCurve = CurvedAnimation(
-      parent: widget.secondaryAnimation,
-      curve: Curves.easeInOutCubic,
-    );
-  }
-
-  @override
-  void didUpdateWidget(covariant _CodexSlideTransition oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.animation != widget.animation ||
-        oldWidget.secondaryAnimation != widget.secondaryAnimation) {
-      _disposeCurves();
-      _initCurves();
-    }
-  }
-
-  void _disposeCurves() {
-    _slideInCurve.dispose();
-    _fadeInCurve.dispose();
-    _slideOutCurve.dispose();
-  }
-
-  @override
-  void dispose() {
-    _disposeCurves();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final slideIn = Tween<Offset>(
-      begin: const Offset(1.0, 0.0),
-      end: Offset.zero,
-    ).animate(_slideInCurve);
-    final fadeIn = Tween<double>(
-      begin: 0.86,
-      end: 1.0,
-    ).animate(_fadeInCurve);
-    final slideOut = Tween<Offset>(
-      begin: Offset.zero,
-      end: const Offset(-0.22, 0.0),
-    ).animate(_slideOutCurve);
-
-    return SlideTransition(
-      position: slideOut,
-      child: SlideTransition(
-        position: slideIn,
-        child: FadeTransition(opacity: fadeIn, child: widget.child),
-      ),
-    );
-  }
 }
 
 void showCodexToast(BuildContext context, String message) {
@@ -177,8 +89,7 @@ class _CodexChipState extends State<CodexChip> {
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
+        child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           decoration: BoxDecoration(
             color: bg,
@@ -305,8 +216,7 @@ class _CodexIconPillButtonState extends State<CodexIconPillButton> {
       child: InkWell(
         onTap: widget.onTap,
         borderRadius: BorderRadius.circular(8),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
+        child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
           decoration: BoxDecoration(
             color: widget.active
@@ -363,9 +273,7 @@ class _ArtifactCardState extends State<ArtifactCard> {
         child: InkWell(
           onTap: widget.onTap,
           borderRadius: BorderRadius.circular(8),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            clipBehavior: Clip.antiAlias,
+          child: Container(
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topLeft,
@@ -404,7 +312,14 @@ class _ArtifactCardState extends State<ArtifactCard> {
                   top: 0,
                   bottom: 0,
                   width: 4,
-                  child: ColoredBox(color: classColor),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: classColor,
+                      borderRadius: const BorderRadius.horizontal(
+                        left: Radius.circular(7),
+                      ),
+                    ),
+                  ),
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(17, 13, 13, 13),
@@ -502,6 +417,78 @@ class _ArtifactCardState extends State<ArtifactCard> {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Displays a relic illustration without distorting or over-cropping its
+/// natural aspect ratio while bounding vertical height cleanly.
+class CodexIllustrationFrame extends StatelessWidget {
+  const CodexIllustrationFrame({
+    super.key,
+    required this.child,
+    this.maxHeight = 320,
+    this.onTap,
+    this.borderColor,
+  });
+
+  final Widget child;
+  final double maxHeight;
+  final VoidCallback? onTap;
+  final Color? borderColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.codex;
+    final frame = Container(
+      width: double.infinity,
+      constraints: BoxConstraints(minHeight: 120, maxHeight: maxHeight),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(
+          color: borderColor ?? p.accent.withValues(alpha: 0.78),
+        ),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(5),
+        child: Center(child: child),
+      ),
+    );
+
+    if (onTap == null) return frame;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(6),
+        onTap: onTap,
+        child: Stack(
+          alignment: Alignment.bottomRight,
+          children: [
+            frame,
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                decoration: BoxDecoration(
+                  color: p.background.withValues(alpha: 0.8),
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: p.border),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.zoom_in, size: 13, color: p.accent),
+                    const SizedBox(width: 4),
+                    Text('Inspect', style: CodexTypography.badge(p.textPrimary)),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -616,13 +603,13 @@ Future<void> showTruthGateDialog(
                         ),
                         const SizedBox(height: 10),
                         Text(
-                          'Not Eligible to see the ᛏᚱᚢᛏᚺ',
+                          'THOU SHALL NOT SEE BEYOND',
                           textAlign: TextAlign.center,
                           style: CodexTypography.warningHeading(p.danger),
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          'Uninitiated guests are barred from reading Clairvoyance memory transcripts. Sign up to receive The Mark of Codex Catalogue and unlock the archives.',
+                          'Please sign up or log in to read archive logs.',
                           textAlign: TextAlign.center,
                           style: CodexTypography.body(p.textMuted),
                         ),
@@ -670,12 +657,16 @@ class CodexReaderToolbar extends StatelessWidget {
     required this.onDecreaseFont,
     required this.onIncreaseFont,
     required this.onSelectMode,
+    this.sceneActive,
+    this.onToggleScene,
   });
 
   final CodexThemeMode activeMode;
   final VoidCallback onDecreaseFont;
   final VoidCallback onIncreaseFont;
   final ValueChanged<CodexThemeMode> onSelectMode;
+  final bool? sceneActive;
+  final VoidCallback? onToggleScene;
 
   @override
   Widget build(BuildContext context) {
@@ -687,27 +678,36 @@ class CodexReaderToolbar extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
         border: Border.all(color: p.border),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _ToolbarItem(label: 'A−', active: false, onTap: onDecreaseFont),
-          _ToolbarItem(label: 'A+', active: false, onTap: onIncreaseFont),
-          _ToolbarItem(
-            label: 'Dark',
-            active: activeMode == CodexThemeMode.dark,
-            onTap: () => onSelectMode(CodexThemeMode.dark),
-          ),
-          _ToolbarItem(
-            label: 'Light',
-            active: activeMode == CodexThemeMode.light,
-            onTap: () => onSelectMode(CodexThemeMode.light),
-          ),
-          _ToolbarItem(
-            label: 'Papyrus',
-            active: activeMode == CodexThemeMode.papyrus,
-            onTap: () => onSelectMode(CodexThemeMode.papyrus),
-          ),
-        ],
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _ToolbarItem(label: 'A−', active: false, onTap: onDecreaseFont),
+            _ToolbarItem(label: 'A+', active: false, onTap: onIncreaseFont),
+            if (onToggleScene != null)
+              _ToolbarItem(
+                label: '✦ Scene',
+                active: sceneActive ?? true,
+                onTap: onToggleScene!,
+              ),
+            _ToolbarItem(
+              label: 'Dark',
+              active: activeMode == CodexThemeMode.dark,
+              onTap: () => onSelectMode(CodexThemeMode.dark),
+            ),
+            _ToolbarItem(
+              label: 'Light',
+              active: activeMode == CodexThemeMode.light,
+              onTap: () => onSelectMode(CodexThemeMode.light),
+            ),
+            _ToolbarItem(
+              label: 'Papyrus',
+              active: activeMode == CodexThemeMode.papyrus,
+              onTap: () => onSelectMode(CodexThemeMode.papyrus),
+            ),
+          ],
+        ),
       ),
     );
   }

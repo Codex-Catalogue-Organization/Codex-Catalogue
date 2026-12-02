@@ -228,7 +228,7 @@ class _ArcaneBackdropPainter extends CustomPainter {
 /// for [ArcaneSealRing] per `(size, themeMode)` so rotating renders use 3
 /// GPU texture blits instead of 24 TextPainter + 24 drawLine calls per frame.
 abstract final class ArcaneSealCache {
-  static const _scale = 2.0;
+  static const _scale = 1.5;
   static const _runes = [
     'ᚠ', 'ᚢ', 'ᚦ', 'ᚨ', 'ᚱ', 'ᚲ', 'ᚷ', 'ᚹ',
     'ᚺ', 'ᚾ', 'ᛁ', 'ᛃ', 'ᛇ', 'ᛈ', 'ᛉ', 'ᛊ',
@@ -250,9 +250,8 @@ abstract final class ArcaneSealCache {
   }
 
   static void warmUp(CodexPalette palette, Color cursedViolet) {
-    _forSeal(164, palette, cursedViolet);
+    // Only pre-warm the primary seal size; portal/compact rings bake lazily.
     _forSeal(330, palette, cursedViolet);
-    _forSeal(370, palette, cursedViolet);
   }
 
   static void clear() {

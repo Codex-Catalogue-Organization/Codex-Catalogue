@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../models/app_user.dart';
 import '../models/artifact.dart';
 import '../models/lore_config.dart';
 import '../models/lore_entry.dart';
@@ -18,6 +19,31 @@ class FirestoreService {
       .doc('catalogue_settings')
       .snapshots()
       .map((snap) => LoreConfig.fromMap(snap.data()));
+
+  Future<void> saveFeaturedChapters(List<FeaturedChapterEntry> chapters) async {
+    await _db.collection('lore_config').doc('catalogue_settings').set({
+      'featuredChapters': chapters.map((c) => c.toMap()).toList(),
+    }, SetOptions(merge: true));
+  }
+
+  Future<void> removeFeaturedChapter(
+    ArchiveDivision division,
+    String entryId,
+  ) async {
+    final docRef = _db.collection('lore_config').doc('catalogue_settings');
+    await _db.runTransaction((tx) async {
+      final snap = await tx.get(docRef);
+      if (!snap.exists || snap.data() == null) return;
+      final current = LoreConfig.fromMap(snap.data()).featuredChapters;
+      final filtered = current
+          .where((c) => !(c.division == division && c.entryId == entryId))
+          .toList();
+      if (filtered.length == current.length) return;
+      tx.set(docRef, {
+        'featuredChapters': filtered.map((c) => c.toMap()).toList(),
+      }, SetOptions(merge: true));
+    });
+  }
 
   Stream<List<Artifact>> watchApprovedArtifacts() => _artifacts
       .where('status', isEqualTo: ArtifactStatus.approved.firestoreValue)
@@ -213,18 +239,23 @@ class FirestoreService {
     return docRef.id;
   }
 
-  Future<void> castVote({
+  Future<int> castVote({
     required String artifactId,
     required String userId,
     required int voteValue, // 1 for upvote, -1 for downvote
   }) async {
     final artRef = _artifacts.doc(artifactId);
     final voteRef = artRef.collection('votes').doc(userId);
+    final userRef = _db.collection('users').doc(userId);
+    final claimRef = userRef
+        .collection('tp_claims')
+        .doc(CodexTruthPoints.voteArtifactClaim(artifactId));
 
-    await _db.runTransaction((tx) async {
+    return _db.runTransaction((tx) async {
       final artSnap = await tx.get(artRef);
-      if (!artSnap.exists || artSnap.data() == null) return;
+      if (!artSnap.exists || artSnap.data() == null) return 0;
       final voteSnap = await tx.get(voteRef);
+      final claimSnap = await tx.get(claimRef);
 
       final current = Artifact.fromMap(artSnap.id, artSnap.data()!);
       final prevVote = (voteSnap.data()?['value'] as num?)?.toInt() ?? 0;
@@ -252,6 +283,19 @@ class FirestoreService {
         'visibility': visibility.firestoreValue,
         'updatedAt': FieldValue.serverTimestamp(),
       });
+
+      var awarded = 0;
+      if (nextVote != 0 && !claimSnap.exists) {
+        awarded = CodexTruthPoints.voteArtifact;
+        tx.set(claimRef, {
+          'points': awarded,
+          'claimedAt': FieldValue.serverTimestamp(),
+        });
+        tx.update(userRef, {
+          'truthPoints': FieldValue.increment(awarded),
+        });
+      }
+      return awarded;
     });
   }
 
@@ -463,9 +507,32 @@ class FirestoreService {
     });
   }
 
-  Future<void> incrementTruthPoints(String userId, {int points = 5}) async {
-    await _db.collection('users').doc(userId).update({
-      'truthPoints': FieldValue.increment(points),
+  /// Atomically awards [points] once per unique [claimKey] in `users/{uid}/tp_claims`.
+  /// Returns the awarded points (0 if already claimed).
+  Future<int> awardTruthPointsOnce({
+    required String userId,
+    required String claimKey,
+    required int points,
+  }) async {
+    if (points <= 0 || userId.trim().isEmpty || claimKey.trim().isEmpty) {
+      return 0;
+    }
+    final sanitizedKey = claimKey.trim().replaceAll('/', '_');
+    final userRef = _db.collection('users').doc(userId);
+    final claimRef = userRef.collection('tp_claims').doc(sanitizedKey);
+
+    return _db.runTransaction((tx) async {
+      final claimSnap = await tx.get(claimRef);
+      if (claimSnap.exists) return 0;
+
+      tx.set(claimRef, {
+        'points': points,
+        'claimedAt': FieldValue.serverTimestamp(),
+      });
+      tx.update(userRef, {
+        'truthPoints': FieldValue.increment(points),
+      });
+      return points;
     });
   }
 
@@ -475,6 +542,73 @@ class FirestoreService {
   }) async {
     await _db.collection('users').doc(userId).update({
       'displayName': displayName.trim(),
+    });
+  }
+
+  Stream<List<AppUser>> watchAllUsers() => _db.collection('users').snapshots().map((
+    snap,
+  ) {
+    final users =
+        snap.docs.map((d) => AppUser.fromMap(d.id, d.data())).toList()..sort(
+          (a, b) => a.displayName.toLowerCase().compareTo(
+            b.displayName.toLowerCase(),
+          ),
+        );
+    return users;
+  });
+
+  Future<void> updateUserHierarchy({
+    required AppUser actor,
+    required AppUser target,
+    required UserRole nextRole,
+    required int? assignedLevel,
+    String? customTitle,
+  }) async {
+    if (!actor.canAssignRole(nextRole)) {
+      throw StateError(
+        'Insufficient authority to assign ${nextRole.defaultInUniverseTitle}.',
+      );
+    }
+    if ((target.role.isSuperAdmin || target.role == UserRole.admin) &&
+        !actor.role.isSuperAdmin) {
+      throw StateError('Only Super Admin authority may modify this member.');
+    }
+    if (assignedLevel != null && !actor.canAssignLevel(assignedLevel)) {
+      throw StateError(
+        'Insufficient authority to assign Level $assignedLevel.',
+      );
+    }
+
+    final resolvedLevel = assignedLevel?.clamp(1, 5);
+    final cleanTitle = customTitle?.trim();
+    final safeTitle =
+        cleanTitle != null &&
+            cleanTitle.isNotEmpty &&
+            cleanTitle != UserRole.superAdmin.secretTitle
+        ? cleanTitle
+        : AppUser.titleFor(
+            role: nextRole,
+            level: resolvedLevel ?? 1,
+            vanguardBranch: target.vanguardBranch,
+            authorBranch: target.authorBranch,
+          );
+
+    await _db.collection('users').doc(target.uid).update({
+      'role': nextRole.firestoreValue,
+      'assignedLevel': resolvedLevel,
+      'inUniverseRole': safeTitle,
+    });
+  }
+
+  Future<void> updateUserBranch({
+    required AppUser user,
+    required String branch,
+  }) async {
+    final trimmed = branch.trim();
+    final field = user.hierarchyLevel >= 3 ? 'authorBranch' : 'vanguardBranch';
+    await _db.collection('users').doc(user.uid).update({
+      field: trimmed,
+      'inUniverseRole': trimmed,
     });
   }
 }

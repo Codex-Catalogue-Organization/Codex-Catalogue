@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/markup/codex_markup.dart';
 import '../../core/theme/codex_theme.dart';
 import '../../core/theme/codex_tokens.dart';
+import '../../models/app_user.dart';
 import '../../models/artifact.dart';
 import '../../providers/codex_providers.dart';
 import '../../widgets/codex_ambient_shell.dart';
@@ -36,25 +37,95 @@ class ReaderScreen extends ConsumerStatefulWidget {
 
 class _ReaderScreenState extends ConsumerState<ReaderScreen> {
   bool _bypassFlagOverlay = false;
+  bool _routeSettled = false;
+  Animation<double>? _routeAnim;
+  Stream<Artifact?>? _liveArtifactStream;
+  final _scrollCtrl = ScrollController();
+  late final CodexReadCompletionTracker _completionTracker =
+      CodexReadCompletionTracker(
+        scrollController: _scrollCtrl,
+        onCompleted: _awardReadCompletion,
+      );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final anim = ModalRoute.of(context)?.animation;
+    if (anim != _routeAnim) {
+      _routeAnim?.removeStatusListener(_onRouteStatus);
+      _routeAnim = anim;
+      if (anim == null || anim.isCompleted) {
+        _routeSettled = true;
+        _startCompletionTrackingIfEligible();
+      } else {
+        anim.addStatusListener(_onRouteStatus);
+      }
+    }
+  }
+
+  void _onRouteStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed && !_routeSettled && mounted) {
+      setState(() => _routeSettled = true);
+      _startCompletionTrackingIfEligible();
+    }
+  }
+
+  void _startCompletionTrackingIfEligible() {
+    if (!ref.read(firebaseReadyProvider) ||
+        widget.previewPendingRevision ||
+        widget.artifact.status != ArtifactStatus.approved) {
+      return;
+    }
+    _completionTracker.start();
+  }
+
+  Future<void> _awardReadCompletion() async {
+    final ready = ref.read(firebaseReadyProvider);
+    final user = ref.read(currentUserProvider).valueOrNull;
+    if (!ready || user == null || widget.previewPendingRevision) return;
+    if (widget.artifact.status != ArtifactStatus.approved) return;
+    try {
+      final awarded = await ref
+          .read(firestoreServiceProvider)
+          .awardTruthPointsOnce(
+            userId: user.uid,
+            claimKey: CodexTruthPoints.artifactCompleteClaim(widget.artifact.id),
+            points: CodexTruthPoints.storyComplete,
+          );
+      if (awarded > 0 && mounted) {
+        showCodexToast(context, '✦ +$awarded Truth Points · Completed reading');
+      }
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _routeAnim?.removeStatusListener(_onRouteStatus);
+    _completionTracker.dispose();
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final globalMode = ref.watch(globalThemeModeProvider);
     final readerMode = ref.watch(readerThemeOverrideProvider) ?? globalMode;
+    final sceneEnabled = ref.watch(readerBackdropEnabledProvider);
     final fontSize = ref.watch(readerFontSizeProvider);
     final vaultMap = ref.watch(vaultProvider);
     final user = ref.watch(currentUserProvider).valueOrNull;
 
-    final liveArtifactStream = ref.watch(firebaseReadyProvider)
-        ? ref
-              .watch(firestoreServiceProvider)
-              .watchArtifactById(widget.artifact.id)
-        : Stream.value(widget.artifact);
+    final ready = ref.watch(firebaseReadyProvider);
+    if (_routeSettled && ready && _liveArtifactStream == null) {
+      _liveArtifactStream = ref
+          .read(firestoreServiceProvider)
+          .watchArtifactById(widget.artifact.id);
+    }
 
     return Theme(
       data: CodexTheme.build(readerMode),
       child: StreamBuilder<Artifact?>(
-        stream: liveArtifactStream,
+        stream: _routeSettled && ready ? _liveArtifactStream : null,
         initialData: widget.artifact,
         builder: (context, snap) {
           final rawArt = snap.data ?? widget.artifact;
@@ -68,13 +139,18 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
           final canRevise =
               user != null && (user.uid == art.authorId || user.role.isCouncil);
 
+          final hasCustomBackdrop = art.backdropStyle?.isCustomized ?? false;
+
           return Scaffold(
             backgroundColor: p.background,
             body: CodexAmbientBackground(
+              style: art.backdropStyle,
+              enabled: sceneEnabled,
               child: SafeArea(
                 child: Stack(
                   children: [
                     SingleChildScrollView(
+                      controller: _scrollCtrl,
                       padding: const EdgeInsets.fromLTRB(16, 18, 16, 86),
                       child: Center(
                         child: ConstrainedBox(
@@ -159,7 +235,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                               if (art.status == ArtifactStatus.approved &&
                                   !widget.previewPendingRevision) ...[
                                 const SizedBox(height: 16),
-                                _VoteBar(artifact: art, userId: user?.uid),
+                                _VoteBar(
+                                  artifact: art,
+                                  userId: user?.uid,
+                                  enableStream: _routeSettled,
+                                ),
                               ],
                             ],
                           ),
@@ -173,6 +253,16 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                       child: Center(
                         child: CodexReaderToolbar(
                           activeMode: readerMode,
+                          sceneActive: hasCustomBackdrop ? sceneEnabled : null,
+                          onToggleScene: hasCustomBackdrop
+                              ? () => ref
+                                        .read(
+                                          readerBackdropEnabledProvider
+                                              .notifier,
+                                        )
+                                        .state =
+                                    !sceneEnabled
+                              : null,
                           onDecreaseFont: () {
                             final next = fontSize >= 21
                                 ? 17.0
@@ -396,25 +486,54 @@ class _RelicVisualFrame extends StatelessWidget {
   final Artifact artifact;
   final String? localImagePath;
 
+  void _inspectImage(BuildContext context, Widget image) {
+    final p = context.codex;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: p.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(color: p.accent.withValues(alpha: 0.7)),
+        ),
+        insetPadding: const EdgeInsets.all(16),
+        child: Stack(
+          alignment: Alignment.topRight,
+          children: [
+            InteractiveViewer(
+              minScale: 1,
+              maxScale: 4,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: image,
+              ),
+            ),
+            IconButton(
+              tooltip: 'Close',
+              onPressed: () => Navigator.of(ctx).pop(),
+              icon: Icon(Icons.close, color: p.textPrimary),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.codex;
     if (localImagePath != null && File(localImagePath!).existsSync()) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(6),
-        child: Container(
-          height: 150,
-          decoration: BoxDecoration(
-            border: Border.all(color: p.accent),
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: Image.file(
-            File(localImagePath!),
-            height: 150,
-            width: double.infinity,
-            fit: BoxFit.cover,
-            errorBuilder: (_, _, _) => const CorruptedVisionFallback(),
-          ),
+      final file = File(localImagePath!);
+      return CodexIllustrationFrame(
+        maxHeight: 340,
+        onTap: () => _inspectImage(
+          context,
+          Image.file(file, fit: BoxFit.contain),
+        ),
+        child: Image.file(
+          file,
+          fit: BoxFit.contain,
+          errorBuilder: (_, _, _) => const CorruptedVisionFallback(),
         ),
       );
     }
@@ -425,21 +544,16 @@ class _RelicVisualFrame extends StatelessWidget {
       if (staged != null && staged.isNotEmpty) {
         try {
           final bytes = base64Decode(staged);
-          return ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: Container(
-              height: 150,
-              decoration: BoxDecoration(
-                border: Border.all(color: p.accent),
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Image.memory(
-                bytes,
-                height: 150,
-                width: double.infinity,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => const CorruptedVisionFallback(),
-              ),
+          return CodexIllustrationFrame(
+            maxHeight: 340,
+            onTap: () => _inspectImage(
+              context,
+              Image.memory(bytes, fit: BoxFit.contain),
+            ),
+            child: Image.memory(
+              bytes,
+              fit: BoxFit.contain,
+              errorBuilder: (_, _, _) => const CorruptedVisionFallback(),
             ),
           );
         } catch (_) {
@@ -449,47 +563,66 @@ class _RelicVisualFrame extends StatelessWidget {
       return const CorruptedVisionFallback();
     }
 
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(6),
-      child: Container(
-        height: 150,
-        decoration: BoxDecoration(
-          border: Border.all(color: p.accent),
-          borderRadius: BorderRadius.circular(6),
+    return CodexIllustrationFrame(
+      maxHeight: 340,
+      onTap: () => _inspectImage(
+        context,
+        CachedNetworkImage(imageUrl: url, fit: BoxFit.contain),
+      ),
+      child: CachedNetworkImage(
+        imageUrl: url,
+        fit: BoxFit.contain,
+        placeholder: (_, _) => Container(
+          height: 180,
+          color: p.surface,
+          alignment: Alignment.center,
+          child: CircularProgressIndicator(color: p.accent),
         ),
-        child: CachedNetworkImage(
-          imageUrl: url,
-          height: 150,
-          width: double.infinity,
-          fit: BoxFit.cover,
-          placeholder: (_, _) => Container(
-            height: 150,
-            color: p.surface,
-            alignment: Alignment.center,
-            child: CircularProgressIndicator(color: p.accent),
-          ),
-          errorWidget: (_, _, _) => const CorruptedVisionFallback(),
-        ),
+        errorWidget: (_, _, _) => const CorruptedVisionFallback(),
       ),
     );
   }
 }
 
 class _VoteBar extends ConsumerWidget {
-  const _VoteBar({required this.artifact, this.userId});
+  const _VoteBar({
+    required this.artifact,
+    this.userId,
+    this.enableStream = true,
+  });
 
   final Artifact artifact;
   final String? userId;
+  final bool enableStream;
+
+  Future<void> _submitVote(
+    BuildContext context,
+    WidgetRef ref,
+    bool ready,
+    int voteValue,
+  ) async {
+    if (userId == null || !ready) return;
+    final awarded = await ref
+        .read(firestoreServiceProvider)
+        .castVote(
+          artifactId: artifact.id,
+          userId: userId!,
+          voteValue: voteValue,
+        );
+    if (awarded > 0 && context.mounted) {
+      showCodexToast(context, '✦ +$awarded Truth Points · Vote recorded');
+    }
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = context.codex;
     final ready = ref.watch(firebaseReadyProvider);
-    final voteStream = ready && userId != null
+    final voteStream = enableStream && ready && userId != null
         ? ref
               .watch(firestoreServiceProvider)
               .watchUserVote(artifact.id, userId!)
-        : Stream.value(0);
+        : null;
 
     return StreamBuilder<int>(
       stream: voteStream,
@@ -509,33 +642,13 @@ class _VoteBar extends ConsumerWidget {
                 CodexIconPillButton(
                   label: '▲',
                   active: myVote == 1,
-                  onTap: () {
-                    if (userId != null && ready) {
-                      ref
-                          .read(firestoreServiceProvider)
-                          .castVote(
-                            artifactId: artifact.id,
-                            userId: userId!,
-                            voteValue: 1,
-                          );
-                    }
-                  },
+                  onTap: () => _submitVote(context, ref, ready, 1),
                 ),
                 const SizedBox(width: 6),
                 CodexIconPillButton(
                   label: '▼',
                   active: myVote == -1,
-                  onTap: () {
-                    if (userId != null && ready) {
-                      ref
-                          .read(firestoreServiceProvider)
-                          .castVote(
-                            artifactId: artifact.id,
-                            userId: userId!,
-                            voteValue: -1,
-                          );
-                    }
-                  },
+                  onTap: () => _submitVote(context, ref, ready, -1),
                 ),
               ],
             ),

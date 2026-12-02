@@ -2,10 +2,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/theme/codex_theme.dart';
 import '../../core/theme/codex_tokens.dart';
+import '../../models/app_user.dart';
 import '../../models/artifact.dart';
 import '../../providers/codex_providers.dart';
 import '../../widgets/codex_ambient_shell.dart';
 import '../../widgets/codex_components.dart';
+import '../../widgets/codex_reading_portal.dart';
 import '../auth/auth_screen.dart';
 import '../reader/reader_screen.dart';
 
@@ -66,12 +68,22 @@ class _ArtifactsArchivePageState extends ConsumerState<ArtifactsArchivePage>
       return;
     }
 
+    rootNav.push(
+      buildCodexReadingRoute(
+        metadata: CodexReadingPortalMetadata.fromArtifact(artifact),
+        builder: (_) => ReaderScreen(artifact: artifact),
+      ),
+    );
     if (ref.read(firebaseReadyProvider)) {
-      ref
-          .read(firestoreServiceProvider)
-          .incrementTruthPoints(user.uid, points: 2);
+      final fs = ref.read(firestoreServiceProvider);
+      Future<void>.delayed(const Duration(milliseconds: 900), () {
+        fs.awardTruthPointsOnce(
+          userId: user.uid,
+          claimKey: CodexTruthPoints.artifactOpenClaim(artifact.id),
+          points: CodexTruthPoints.storyOpen,
+        );
+      });
     }
-    rootNav.push(buildCodexSlideRoute(ReaderScreen(artifact: artifact)));
   }
 
   List<Artifact> _applySearchAndSort(List<Artifact> source) {

@@ -25,11 +25,44 @@ class CodexRichText extends StatefulWidget {
 
 class _CodexRichTextState extends State<CodexRichText> {
   final List<TapGestureRecognizer> _recognizers = [];
+  String? _cachedContent;
+  int _leadingBlankLines = 0;
+  int _trailingBlankLines = 0;
+  List<({List<CodexStyledSegment> segments, int blankLinesAfter})>
+  _cachedParagraphs = const [];
 
   @override
   void dispose() {
     _disposeRecognizers();
     super.dispose();
+  }
+
+  void _ensureParsed() {
+    if (_cachedContent == widget.content) return;
+    _cachedContent = widget.content;
+    final layout = CodexMarkup.splitParagraphLayout(widget.content);
+    _leadingBlankLines = layout.leadingBlankLines;
+    _trailingBlankLines = layout.trailingBlankLines;
+    _cachedParagraphs = [
+      for (final b in layout.blocks)
+        (
+          segments: CodexMarkup.parse(b.text),
+          blankLinesAfter: b.blankLinesAfter,
+        ),
+    ];
+  }
+
+  static String _preserveInlineWhitespace(String raw) {
+    final expandedTabs = raw.replaceAll('\t', '\u00A0\u00A0\u00A0\u00A0');
+    return expandedTabs
+        .replaceAllMapped(
+          RegExp(r'(^|\n)( +)'),
+          (m) => '${m[1]}${'\u00A0' * m[2]!.length}',
+        )
+        .replaceAllMapped(
+          RegExp(r' {2,}'),
+          (m) => '\u00A0' * m[0]!.length,
+        );
   }
 
   void _disposeRecognizers() {
@@ -171,8 +204,9 @@ class _CodexRichTextState extends State<CodexRichText> {
       }.contains(e),
     );
 
+    final renderedText = _preserveInlineWhitespace(seg.text);
     if (needsWidgetSpan) {
-      final displayText = link != null ? '${seg.text} ↗' : seg.text;
+      final displayText = link != null ? '$renderedText ↗' : renderedText;
       return WidgetSpan(
         alignment: PlaceholderAlignment.baseline,
         baseline: TextBaseline.alphabetic,
@@ -194,7 +228,7 @@ class _CodexRichTextState extends State<CodexRichText> {
     if (link != null) {
       return TextSpan(
         children: [
-          TextSpan(text: seg.text, style: style, recognizer: recognizer),
+          TextSpan(text: renderedText, style: style, recognizer: recognizer),
           TextSpan(
             text: ' ↗',
             style: style.copyWith(
@@ -207,36 +241,43 @@ class _CodexRichTextState extends State<CodexRichText> {
       );
     }
 
-    return TextSpan(text: seg.text, style: style);
+    return TextSpan(text: renderedText, style: style);
   }
 
   @override
   Widget build(BuildContext context) {
     _disposeRecognizers();
+    _ensureParsed();
     final p = context.codex;
-    final paragraphs = widget.content
-        .split(RegExp(r'\n\s*\n'))
-        .map((s) => s.trim())
-        .where((s) => s.isNotEmpty)
-        .toList();
+    if (_cachedParagraphs.isEmpty) return const SizedBox.shrink();
 
-    if (paragraphs.isEmpty) return const SizedBox.shrink();
+    final blankLineHeight = math.max(
+      widget.paragraphSpacing,
+      widget.baseFontSize * 1.55,
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        for (var i = 0; i < paragraphs.length; i++) ...[
+        if (_leadingBlankLines > 0)
+          SizedBox(height: blankLineHeight * _leadingBlankLines),
+        for (var i = 0; i < _cachedParagraphs.length; i++) ...[
           Text.rich(
             TextSpan(
               children: [
-                for (final seg in CodexMarkup.parse(paragraphs[i]))
+                for (final seg in _cachedParagraphs[i].segments)
                   _buildSpan(seg, p),
               ],
             ),
           ),
-          if (i < paragraphs.length - 1)
-            SizedBox(height: widget.paragraphSpacing),
+          if (i < _cachedParagraphs.length - 1 &&
+              _cachedParagraphs[i].blankLinesAfter > 0)
+            SizedBox(
+              height: blankLineHeight * _cachedParagraphs[i].blankLinesAfter,
+            ),
         ],
+        if (_trailingBlankLines > 0)
+          SizedBox(height: blankLineHeight * _trailingBlankLines),
       ],
     );
   }

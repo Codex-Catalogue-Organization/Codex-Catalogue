@@ -4,11 +4,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/markup/codex_markup.dart';
 import '../../core/theme/codex_theme.dart';
 import '../../core/theme/codex_tokens.dart';
+import '../../models/app_user.dart';
 import '../../models/artifact.dart';
+import '../../models/lore_config.dart';
 import '../../models/lore_entry.dart';
 import '../../providers/codex_providers.dart';
 import '../../widgets/codex_ambient_shell.dart';
 import '../../widgets/codex_components.dart';
+import '../../widgets/codex_reading_portal.dart';
 import '../archive/lore_entry_detail_screen.dart';
 import '../reader/reader_screen.dart';
 
@@ -29,6 +32,8 @@ class _CouncilScreenState extends ConsumerState<CouncilScreen> {
   int _tab = 0; // 0 = Pending, 1 = Published
   String? _selectedId;
   final _numberCtrl = TextEditingController();
+  final _queueSearchCtrl = TextEditingController();
+  String _queueQuery = '';
   bool _canon = false;
   bool _importantLore = false;
   String? _actionError;
@@ -43,6 +48,7 @@ class _CouncilScreenState extends ConsumerState<CouncilScreen> {
   @override
   void dispose() {
     _numberCtrl.dispose();
+    _queueSearchCtrl.dispose();
     super.dispose();
   }
 
@@ -54,6 +60,8 @@ class _CouncilScreenState extends ConsumerState<CouncilScreen> {
       _selectedId = null;
       _importantLore = false;
       _actionError = null;
+      _queueSearchCtrl.clear();
+      _queueQuery = '';
     });
   }
 
@@ -64,7 +72,24 @@ class _CouncilScreenState extends ConsumerState<CouncilScreen> {
       _selectedId = null;
       _importantLore = false;
       _actionError = null;
+      _queueSearchCtrl.clear();
+      _queueQuery = '';
     });
+  }
+
+  List<_CouncilItem> _filterQueueItems(List<_CouncilItem> items) {
+    final q = _queueQuery.trim().toLowerCase();
+    if (q.isEmpty) return items;
+    return items.where((item) {
+      final code = item.assignedNumber != null
+          ? Artifact.formatFourDigitNumber(item.assignedNumber!)
+          : '';
+      return item.title.toLowerCase().contains(q) ||
+          item.subtitlePending.toLowerCase().contains(q) ||
+          item.subtitlePublished.toLowerCase().contains(q) ||
+          item.summaryText.toLowerCase().contains(q) ||
+          code.contains(q);
+    }).toList();
   }
 
   void _selectItem(_CouncilItem item, List<_CouncilItem> published) {
@@ -105,29 +130,35 @@ class _CouncilScreenState extends ConsumerState<CouncilScreen> {
     final nav = Navigator.of(context);
     final previewRev = _tab == 0 && item.hasPendingRevision;
     if (item.artifact != null) {
+      final target = previewRev
+          ? item.artifact!.withPendingRevision()
+          : item.artifact!;
+      final meta = CodexReadingPortalMetadata.fromArtifact(target);
+      Widget buildReader(BuildContext _) => ReaderScreen(
+        artifact: target,
+        backLabel: '‹ Council',
+        previewPendingRevision: previewRev,
+      );
       nav.push(
-        MaterialPageRoute(
-          builder: (_) => ReaderScreen(
-            artifact: previewRev
-                ? item.artifact!.withPendingRevision()
-                : item.artifact!,
-            backLabel: '‹ Council',
-            previewPendingRevision: previewRev,
-          ),
-        ),
+        meta.hasHeavyVisuals
+            ? buildCodexReadingRoute(metadata: meta, builder: buildReader)
+            : buildCodexSlideRoute(buildReader(context)),
       );
       return;
     }
     if (item.loreEntry != null) {
+      final target = previewRev
+          ? item.loreEntry!.withPendingRevision()
+          : item.loreEntry!;
+      final meta = CodexReadingPortalMetadata.fromLoreEntry(target);
+      Widget buildDetail(BuildContext _) => LoreEntryDetailScreen(
+        entry: target,
+        previewPendingRevision: previewRev,
+      );
       nav.push(
-        MaterialPageRoute(
-          builder: (_) => LoreEntryDetailScreen(
-            entry: previewRev
-                ? item.loreEntry!.withPendingRevision()
-                : item.loreEntry!,
-            previewPendingRevision: previewRev,
-          ),
-        ),
+        meta.hasHeavyVisuals
+            ? buildCodexReadingRoute(metadata: meta, builder: buildDetail)
+            : buildCodexSlideRoute(buildDetail(context)),
       );
     }
   }
@@ -219,23 +250,33 @@ class _CouncilScreenState extends ConsumerState<CouncilScreen> {
         : 'Approved [$formattedCode] and published');
   }
 
-  Future<void> _retract(_CouncilItem item) => _runModerationAction(() {
+  Future<void> _retract(_CouncilItem item) => _runModerationAction(() async {
     final fs = ref.read(firestoreServiceProvider);
-    if (item.artifact != null) return fs.retractArtifact(item.id);
-    return fs.retractLoreEntry(item.division, item.id);
+    if (item.artifact != null) {
+      await fs.retractArtifact(item.id);
+    } else {
+      await fs.retractLoreEntry(item.division, item.id);
+    }
+    await fs.removeFeaturedChapter(item.division, item.id);
   }, successToast: 'Retracted to pending queue');
 
   Future<void> _reject(_CouncilItem item, {bool fromPublished = false}) =>
       _runModerationAction(
-        () {
+        () async {
           final fs = ref.read(firestoreServiceProvider);
           if (!fromPublished && item.hasPendingRevision) {
             return item.artifact != null
                 ? fs.rejectArtifactRevision(item.id)
                 : fs.rejectLoreRevision(item.division, item.id);
           }
-          if (item.artifact != null) return fs.rejectArtifact(item.id);
-          return fs.rejectLoreEntry(item.division, item.id);
+          if (item.artifact != null) {
+            await fs.rejectArtifact(item.id);
+          } else {
+            await fs.rejectLoreEntry(item.division, item.id);
+          }
+          if (fromPublished) {
+            await fs.removeFeaturedChapter(item.division, item.id);
+          }
         },
         successToast: (!fromPublished && item.hasPendingRevision)
             ? 'Revision rejected · published log kept'
@@ -271,14 +312,60 @@ class _CouncilScreenState extends ConsumerState<CouncilScreen> {
       ),
     );
     if (confirmed != true || !mounted) return;
-    await _runModerationAction(() {
+    await _runModerationAction(() async {
       final fs = ref.read(firestoreServiceProvider);
-      if (item.artifact != null) return fs.deleteArtifact(item.id);
-      return fs.deleteLoreEntry(item.division, item.id);
+      if (item.artifact != null) {
+        await fs.deleteArtifact(item.id);
+      } else {
+        await fs.deleteLoreEntry(item.division, item.id);
+      }
+      await fs.removeFeaturedChapter(item.division, item.id);
     }, successToast: 'Entry deleted permanently');
   }
 
+  Future<void> _toggleFeatured(
+    _CouncilItem item,
+    List<FeaturedChapterEntry> current,
+  ) {
+    final entry = item.toFeaturedEntry();
+    if (entry == null) return Future.value();
+    final exists = current.any(
+      (f) => f.division == item.division && f.entryId == item.id,
+    );
+    final next = exists
+        ? current
+              .where(
+                (f) => !(f.division == item.division && f.entryId == item.id),
+              )
+              .toList()
+        : [...current, entry];
+    return _runModerationAction(
+      () => ref.read(firestoreServiceProvider).saveFeaturedChapters(next),
+      successToast: exists
+          ? 'Removed from Featured Chapters'
+          : 'Added to Featured Chapters',
+    );
+  }
+
+  Future<void> _moveFeatured(
+    List<FeaturedChapterEntry> current,
+    int index,
+    int delta,
+  ) {
+    final target = index + delta;
+    if (target < 0 || target >= current.length) return Future.value();
+    final next = List.of(current);
+    final moved = next.removeAt(index);
+    next.insert(target, moved);
+    return _runModerationAction(
+      () => ref.read(firestoreServiceProvider).saveFeaturedChapters(next),
+      successToast: 'Featured order updated',
+    );
+  }
+
   void _invalidateAllQueues() {
+    ref.invalidate(loreConfigProvider);
+    ref.invalidate(allUsersProvider);
     ref.invalidate(pendingArtifactsProvider);
     ref.invalidate(approvedArtifactsProvider);
     for (final div in const [
@@ -324,6 +411,10 @@ class _CouncilScreenState extends ConsumerState<CouncilScreen> {
   Widget build(BuildContext context) {
     final p = context.codex;
     final user = ref.watch(currentUserProvider).valueOrNull;
+    final isAdmin = user?.role.isAdmin ?? false;
+    final featured =
+        ref.watch(loreConfigProvider).valueOrNull?.featuredChapters ??
+        const <FeaturedChapterEntry>[];
     final (pendingAsync, publishedAsync) = _watchDivisionQueues();
     final pending = pendingAsync.hasError
         ? const <_CouncilItem>[]
@@ -361,7 +452,7 @@ class _CouncilScreenState extends ConsumerState<CouncilScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                "PUPPETEER'S COUNCIL",
+                                'THE COUNCIL',
                                 style: CodexTypography.screenTitle(
                                   p.textPrimary,
                                 ).copyWith(letterSpacing: 1.4),
@@ -403,24 +494,80 @@ class _CouncilScreenState extends ConsumerState<CouncilScreen> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        _CouncilTab(
-                          label: 'Pending (${pending.length})',
-                          active: _tab == 0,
-                          onTap: () => _switchTab(0),
-                        ),
-                        const SizedBox(width: 8),
-                        _CouncilTab(
-                          label: 'Published (${published.length})',
-                          active: _tab == 1,
-                          onTap: () => _switchTab(1),
-                        ),
-                      ],
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          _CouncilTab(
+                            label: 'Pending (${pending.length})',
+                            active: _tab == 0,
+                            onTap: () => _switchTab(0),
+                          ),
+                          const SizedBox(width: 8),
+                          _CouncilTab(
+                            label: 'Published (${published.length})',
+                            active: _tab == 1,
+                            onTap: () => _switchTab(1),
+                          ),
+                          if (isAdmin) ...[
+                            const SizedBox(width: 8),
+                            _CouncilTab(
+                              label: 'Featured (${featured.length})',
+                              active: _tab == 2,
+                              onTap: () => _switchTab(2),
+                            ),
+                            const SizedBox(width: 8),
+                            _CouncilTab(
+                              label: 'Members',
+                              active: _tab == 3,
+                              onTap: () => _switchTab(3),
+                            ),
+                          ],
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 14),
                     Expanded(
-                      child: switch (activeAsync) {
+                      child: _tab == 2 && isAdmin
+                          ? _FeaturedChaptersManager(
+                              featured: featured,
+                              busy: _busy,
+                              onMoveUp: (i) => _moveFeatured(featured, i, -1),
+                              onMoveDown: (i) => _moveFeatured(featured, i, 1),
+                              onRemove: (entry) => _runModerationAction(
+                                () => ref
+                                    .read(firestoreServiceProvider)
+                                    .removeFeaturedChapter(
+                                      entry.division,
+                                      entry.entryId,
+                                    ),
+                                successToast: 'Removed from Featured Chapters',
+                              ),
+                            )
+                          : _tab == 3 && isAdmin
+                          ? _MembersHierarchyManager(
+                              actor: user!,
+                              usersAsync: ref.watch(allUsersProvider),
+                              busy: _busy,
+                              onUpdateMember:
+                                  ({
+                                    required target,
+                                    required nextRole,
+                                    required assignedLevel,
+                                  }) => _runModerationAction(
+                                    () => ref
+                                        .read(firestoreServiceProvider)
+                                        .updateUserHierarchy(
+                                          actor: user,
+                                          target: target,
+                                          nextRole: nextRole,
+                                          assignedLevel: assignedLevel,
+                                        ),
+                                    successToast:
+                                        'Updated ${target.displayName} · ${AppUser.titleFor(role: nextRole, level: assignedLevel ?? 1)}',
+                                  ),
+                            )
+                          : switch (activeAsync) {
                         AsyncError(:final error) => Center(
                           child: CodexSectionCard(
                             borderColor: p.danger.withValues(alpha: 0.6),
@@ -470,14 +617,49 @@ class _CouncilScreenState extends ConsumerState<CouncilScreen> {
                                 ),
                               );
                             }
-                            return ListView.separated(
-                              padding: const EdgeInsets.only(bottom: 24),
-                              itemCount: items.length,
-                              separatorBuilder: (_, _) =>
-                                  const SizedBox(height: 10),
-                              itemBuilder: (ctx, i) {
-                                final item = items[i];
+                            final filtered = _filterQueueItems(items);
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _CouncilSearchField(
+                                  controller: _queueSearchCtrl,
+                                  query: _queueQuery,
+                                  hintText: _tab == 0
+                                      ? 'Search pending ${_division.label.toLowerCase()} by title, class, or origin...'
+                                      : 'Search published ${_division.label.toLowerCase()} by title, code, class, or origin...',
+                                  onChanged: (v) =>
+                                      setState(() => _queueQuery = v),
+                                  onClear: () {
+                                    _queueSearchCtrl.clear();
+                                    setState(() => _queueQuery = '');
+                                  },
+                                ),
+                                const SizedBox(height: 10),
+                                Expanded(
+                                  child: filtered.isEmpty
+                                      ? Center(
+                                          child: Text(
+                                            'No matching ${_tab == 0 ? 'pending' : 'published'} entries found.',
+                                            style: CodexTypography.body(
+                                              p.textMuted,
+                                            ),
+                                          ),
+                                        )
+                                      : ListView.separated(
+                                          padding: const EdgeInsets.only(
+                                            bottom: 24,
+                                          ),
+                                          itemCount: filtered.length,
+                                          separatorBuilder: (_, _) =>
+                                              const SizedBox(height: 10),
+                                          itemBuilder: (ctx, i) {
+                                            final item = filtered[i];
                                 final selected = _selectedId == item.id;
+                                final isItemFeatured = featured.any(
+                                  (f) =>
+                                      f.division == item.division &&
+                                      f.entryId == item.id,
+                                );
                                 return InkWell(
                                   onTap: () => _openPreview(item),
                                   borderRadius: BorderRadius.circular(8),
@@ -531,6 +713,71 @@ class _CouncilScreenState extends ConsumerState<CouncilScreen> {
                                               Row(
                                                 mainAxisSize: MainAxisSize.min,
                                                 children: [
+                                                  if (isAdmin) ...[
+                                                    IconButton(
+                                                      tooltip: isItemFeatured
+                                                          ? 'Remove from Featured Chapters'
+                                                          : 'Feature on Landing',
+                                                      visualDensity:
+                                                          VisualDensity.compact,
+                                                      constraints:
+                                                          const BoxConstraints(
+                                                            minWidth: 32,
+                                                            minHeight: 32,
+                                                          ),
+                                                      padding: EdgeInsets.zero,
+                                                      onPressed: _busy
+                                                          ? null
+                                                          : () =>
+                                                                _toggleFeatured(
+                                                                  item,
+                                                                  featured,
+                                                                ),
+                                                      icon: Icon(
+                                                        isItemFeatured
+                                                            ? Icons.star_rounded
+                                                            : Icons
+                                                                  .star_border_rounded,
+                                                        size: 20,
+                                                        color: isItemFeatured
+                                                            ? p.accent
+                                                            : p.textMuted,
+                                                      ),
+                                                    ),
+                                                    const SizedBox(width: 4),
+                                                  ] else if (isItemFeatured) ...[
+                                                    Container(
+                                                      padding:
+                                                          const EdgeInsets.symmetric(
+                                                            horizontal: 7,
+                                                            vertical: 2,
+                                                          ),
+                                                      decoration: BoxDecoration(
+                                                        color: p.accent
+                                                            .withValues(
+                                                              alpha: 0.14,
+                                                            ),
+                                                        borderRadius:
+                                                            BorderRadius.circular(
+                                                              999,
+                                                            ),
+                                                        border: Border.all(
+                                                          color: p.accent
+                                                              .withValues(
+                                                                alpha: 0.55,
+                                                              ),
+                                                        ),
+                                                      ),
+                                                      child: Text(
+                                                        '★ Featured',
+                                                        style:
+                                                            CodexTypography.badge(
+                                                              p.accent,
+                                                            ),
+                                                      ),
+                                                    ),
+                                                    const SizedBox(width: 8),
+                                                  ],
                                                   Text(
                                                     'Read ›',
                                                     style: CodexTypography.chip(
@@ -715,7 +962,20 @@ class _CouncilScreenState extends ConsumerState<CouncilScreen> {
                                               ),
                                             ],
                                           ),
-                                          if (user?.role.isAdmin ?? false) ...[
+                                          if (isAdmin) ...[
+                                            const SizedBox(height: 8),
+                                            CodexButton(
+                                              label: isItemFeatured
+                                                  ? '★ Remove from Featured Chapters'
+                                                  : '★ Feature on Landing',
+                                              filled: isItemFeatured,
+                                              onTap: _busy
+                                                  ? null
+                                                  : () => _toggleFeatured(
+                                                      item,
+                                                      featured,
+                                                    ),
+                                            ),
                                             const SizedBox(height: 8),
                                             CodexButton(
                                               label: 'Delete permanently',
@@ -731,7 +991,10 @@ class _CouncilScreenState extends ConsumerState<CouncilScreen> {
                                     ),
                                   ),
                                 );
-                              },
+                                          },
+                                        ),
+                                ),
+                              ],
                             );
                           },
                         ),
@@ -828,6 +1091,464 @@ class _CouncilItem {
   final String? stagedImageBase64;
   final Artifact? artifact;
   final LoreEntry? loreEntry;
+
+  FeaturedChapterEntry? toFeaturedEntry() {
+    if (artifact != null) return FeaturedChapterEntry.fromArtifact(artifact!);
+    if (loreEntry != null) return FeaturedChapterEntry.fromLoreEntry(loreEntry!);
+    return null;
+  }
+}
+
+class _CouncilSearchField extends StatelessWidget {
+  const _CouncilSearchField({
+    required this.controller,
+    required this.query,
+    required this.hintText,
+    required this.onChanged,
+    required this.onClear,
+  });
+
+  final TextEditingController controller;
+  final String query;
+  final String hintText;
+  final ValueChanged<String> onChanged;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.codex;
+    return TextField(
+      controller: controller,
+      onChanged: onChanged,
+      style: CodexTypography.body(p.textPrimary),
+      decoration: InputDecoration(
+        isDense: true,
+        hintText: hintText,
+        prefixIcon: Icon(Icons.search, size: 18, color: p.textMuted),
+        suffixIcon: query.isEmpty
+            ? null
+            : IconButton(
+                icon: Icon(Icons.close, size: 16, color: p.textMuted),
+                onPressed: onClear,
+              ),
+      ),
+    );
+  }
+}
+
+class _FeaturedChaptersManager extends StatefulWidget {
+  const _FeaturedChaptersManager({
+    required this.featured,
+    required this.busy,
+    required this.onMoveUp,
+    required this.onMoveDown,
+    required this.onRemove,
+  });
+
+  final List<FeaturedChapterEntry> featured;
+  final bool busy;
+  final ValueChanged<int> onMoveUp;
+  final ValueChanged<int> onMoveDown;
+  final ValueChanged<FeaturedChapterEntry> onRemove;
+
+  @override
+  State<_FeaturedChaptersManager> createState() =>
+      _FeaturedChaptersManagerState();
+}
+
+class _FeaturedChaptersManagerState extends State<_FeaturedChaptersManager> {
+  final _searchCtrl = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  List<({int index, FeaturedChapterEntry entry})> _filterFeatured(
+    List<FeaturedChapterEntry> featured,
+  ) {
+    final q = _query.trim().toLowerCase();
+    final indexed = <({int index, FeaturedChapterEntry entry})>[];
+    for (var i = 0; i < featured.length; i++) {
+      final entry = featured[i];
+      if (q.isEmpty ||
+          entry.title.toLowerCase().contains(q) ||
+          entry.chapterLabel.toLowerCase().contains(q) ||
+          entry.synopsis.toLowerCase().contains(q) ||
+          entry.originTag.toLowerCase().contains(q) ||
+          entry.division.label.toLowerCase().contains(q)) {
+        indexed.add((index: i, entry: entry));
+      }
+    }
+    return indexed;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.codex;
+    final featured = widget.featured;
+    final busy = widget.busy;
+    if (featured.isEmpty) {
+      return Center(
+        child: Text(
+          'No featured chapters configured.\nOpen Published under any division and tap the ☆ star icon on a log.',
+          textAlign: TextAlign.center,
+          style: CodexTypography.body(p.textMuted),
+        ),
+      );
+    }
+
+    final filtered = _filterFeatured(featured);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _CouncilSearchField(
+          controller: _searchCtrl,
+          query: _query,
+          hintText:
+              'Search featured chapters by title, code, division, or origin...',
+          onChanged: (v) => setState(() => _query = v),
+          onClear: () {
+            _searchCtrl.clear();
+            setState(() => _query = '');
+          },
+        ),
+        const SizedBox(height: 10),
+        Expanded(
+          child: filtered.isEmpty
+              ? Center(
+                  child: Text(
+                    'No matching featured chapters found.',
+                    style: CodexTypography.body(p.textMuted),
+                  ),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.only(bottom: 24),
+                  itemCount: filtered.length,
+                  itemBuilder: (_, idx) {
+                    final origIndex = filtered[idx].index;
+                    final item = filtered[idx].entry;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: CodexSectionCard(
+                        padding: const EdgeInsets.all(14),
+                        glowColor: item.accentColor,
+                        borderColor: item.accentColor.withValues(alpha: 0.45),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        item.chapterLabel,
+                                        style: CodexTypography.badge(p.accent),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        item.title,
+                                        style: CodexTypography.button(
+                                          p.textPrimary,
+                                        ),
+                                      ),
+                                      if (item.originTag.isNotEmpty) ...[
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          '${item.division.label} · ${item.originTag}',
+                                          style: CodexTypography.metadata(
+                                            p.textMuted,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Move up',
+                                  onPressed: busy || origIndex == 0
+                                      ? null
+                                      : () => widget.onMoveUp(origIndex),
+                                  icon: const Icon(
+                                    Icons.arrow_upward,
+                                    size: 18,
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Move down',
+                                  onPressed:
+                                      busy || origIndex == featured.length - 1
+                                      ? null
+                                      : () => widget.onMoveDown(origIndex),
+                                  icon: const Icon(
+                                    Icons.arrow_downward,
+                                    size: 18,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            CodexButton(
+                              label: 'Remove from Featured',
+                              filled: false,
+                              dangerOutline: true,
+                              onTap: busy ? null : () => widget.onRemove(item),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+class _MembersHierarchyManager extends StatefulWidget {
+  const _MembersHierarchyManager({
+    required this.actor,
+    required this.usersAsync,
+    required this.busy,
+    required this.onUpdateMember,
+  });
+
+  final AppUser actor;
+  final AsyncValue<List<AppUser>> usersAsync;
+  final bool busy;
+  final Future<void> Function({
+    required AppUser target,
+    required UserRole nextRole,
+    required int? assignedLevel,
+  })
+  onUpdateMember;
+
+  @override
+  State<_MembersHierarchyManager> createState() =>
+      _MembersHierarchyManagerState();
+}
+
+class _MembersHierarchyManagerState extends State<_MembersHierarchyManager> {
+  final _searchCtrl = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  List<AppUser> _filterMembers(List<AppUser> users) {
+    final q = _query.trim().toLowerCase();
+    if (q.isEmpty) return users;
+    return users.where((member) {
+      final levelTag = 'level ${member.hierarchyLevel}';
+      final lvTag = 'lv ${member.hierarchyLevel}';
+      return member.displayName.toLowerCase().contains(q) ||
+          member.email.toLowerCase().contains(q) ||
+          member.rankTitle.toLowerCase().contains(q) ||
+          levelTag.contains(q) ||
+          lvTag.contains(q);
+    }).toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.codex;
+    final actor = widget.actor;
+    final usersAsync = widget.usersAsync;
+    final busy = widget.busy;
+    final onUpdateMember = widget.onUpdateMember;
+    return switch (usersAsync) {
+      AsyncError(:final error) => Center(
+        child: Text(
+          'Unable to load members: $error',
+          style: CodexTypography.body(p.danger),
+        ),
+      ),
+      AsyncLoading() when usersAsync.valueOrNull == null => const Center(
+        child: CircularProgressIndicator(),
+      ),
+      _ => Builder(
+        builder: (context) {
+          final users = usersAsync.valueOrNull ?? const <AppUser>[];
+          if (users.isEmpty) {
+            return Center(
+              child: Text(
+                'No Seekers registered yet.',
+                style: CodexTypography.body(p.textMuted),
+              ),
+            );
+          }
+
+          final filtered = _filterMembers(users);
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _CouncilSearchField(
+                controller: _searchCtrl,
+                query: _query,
+                hintText:
+                    'Search members by name, email, title, or level...',
+                onChanged: (v) => setState(() => _query = v),
+                onClear: () {
+                  _searchCtrl.clear();
+                  setState(() => _query = '');
+                },
+              ),
+              const SizedBox(height: 10),
+              Expanded(
+                child: filtered.isEmpty
+                    ? Center(
+                        child: Text(
+                          'No matching members found.',
+                          style: CodexTypography.body(p.textMuted),
+                        ),
+                      )
+                    : ListView.builder(
+                        padding: const EdgeInsets.only(bottom: 24),
+                        itemCount: filtered.length + 1,
+                        itemBuilder: (_, idx) {
+                          if (idx == 0) {
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: Text(
+                                actor.role.isSuperAdmin
+                                    ? 'Natural TP caps at Level 3. Super Admin can assign Level 4, Level 5, and promote members to Admin (The Overseer).'
+                                    : 'Natural TP caps at Level 3. Admins may grant up to Level 4 or Inquisitor; Super Admin grants Level 5 or The Overseer title.',
+                                style: CodexTypography.metadata(p.textMuted),
+                              ),
+                            );
+                          }
+                          final member = filtered[idx - 1];
+              final canEdit =
+                  member.uid != actor.uid &&
+                  !member.role.isSuperAdmin &&
+                  (actor.role.isSuperAdmin || member.role != UserRole.admin);
+              final assignableRoles = <UserRole>[
+                UserRole.reader,
+                UserRole.author,
+                UserRole.moderator,
+                if (actor.role.isSuperAdmin) UserRole.admin,
+              ];
+
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: CodexSectionCard(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        member.displayName,
+                        style: CodexTypography.button(p.textPrimary),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${member.rankTitle} · Level ${member.hierarchyLevel} · ✦ ${member.truthPoints} TP',
+                        style: CodexTypography.metadata(p.accent),
+                      ),
+                      const SizedBox(height: 10),
+                      if (!canEdit)
+                        Text(
+                          member.uid == actor.uid
+                              ? 'Your current standing.'
+                              : 'Protected Overseer standing — requires Super Admin.',
+                          style: CodexTypography.metadata(p.textMuted),
+                        )
+                      else ...[
+                        Text(
+                          'Role & Title',
+                          style: CodexTypography.badge(p.textMuted),
+                        ),
+                        const SizedBox(height: 6),
+                        IgnorePointer(
+                          ignoring: busy,
+                          child: Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              for (final role in assignableRoles)
+                                CodexChip(
+                                  label: role == UserRole.admin
+                                      ? 'Admin · The Overseer'
+                                      : role.defaultInUniverseTitle,
+                                  selected: member.role == role,
+                                  onTap: () => onUpdateMember(
+                                    target: member,
+                                    nextRole: role,
+                                    assignedLevel: member.assignedLevel,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          'Clearance Level Cap',
+                          style: CodexTypography.badge(p.textMuted),
+                        ),
+                        const SizedBox(height: 6),
+                        IgnorePointer(
+                          ignoring: busy,
+                          child: Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              CodexChip(
+                                label: 'Cap Lv 3 (Natural)',
+                                selected: member.assignedLevel == null ||
+                                    member.assignedLevel! <= 3,
+                                onTap: () => onUpdateMember(
+                                  target: member,
+                                  nextRole: member.role,
+                                  assignedLevel: null,
+                                ),
+                              ),
+                              CodexChip(
+                                label: 'Assign Level 4',
+                                selected: member.assignedLevel == 4,
+                                onTap: () => onUpdateMember(
+                                  target: member,
+                                  nextRole: member.role,
+                                  assignedLevel: 4,
+                                ),
+                              ),
+                              if (actor.role.isSuperAdmin)
+                                CodexChip(
+                                  label: 'Assign Level 5',
+                                  selected: member.assignedLevel == 5,
+                                  onTap: () => onUpdateMember(
+                                    target: member,
+                                    nextRole: member.role,
+                                    assignedLevel: 5,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              );
+                        },
+                      ),
+              ),
+            ],
+          );
+        },
+      ),
+    };
+  }
 }
 
 class _ReviewPreviewSection extends StatelessWidget {
@@ -918,11 +1639,14 @@ class _ReviewPreviewSection extends StatelessWidget {
                     item.stagedImageBase64!.isNotEmpty)
                   ClipRRect(
                     borderRadius: BorderRadius.circular(4),
-                    child: Image.memory(
-                      base64Decode(item.stagedImageBase64!),
+                    child: Container(
                       height: 76,
                       width: 100,
-                      fit: BoxFit.cover,
+                      color: p.surface,
+                      child: Image.memory(
+                        base64Decode(item.stagedImageBase64!),
+                        fit: BoxFit.contain,
+                      ),
                     ),
                   )
                 else

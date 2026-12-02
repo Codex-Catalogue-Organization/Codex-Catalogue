@@ -20,9 +20,11 @@ class MemorandumEditorSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.codex;
-    return CodexSectionCard(
-      padding: const EdgeInsets.all(16),
-      child: Column(
+    return RepaintBoundary(
+      child: CodexSectionCard(
+        padding: const EdgeInsets.all(16),
+        showGlow: false,
+        child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
@@ -101,6 +103,7 @@ class MemorandumEditorSection extends StatelessWidget {
           ],
         ],
       ),
+    ),
     );
   }
 }

@@ -1,10 +1,13 @@
+import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/markup/codex_markup.dart';
+import '../../models/app_user.dart';
 import '../../models/artifact.dart';
 import '../../models/lore_entry.dart';
 import '../../providers/codex_providers.dart';
 import '../../widgets/codex_components.dart';
+import '../../widgets/codex_reading_portal.dart';
 import '../reader/reader_screen.dart';
 import 'data/lore_seed_data.dart';
 import 'lore_entry_detail_screen.dart';
@@ -41,12 +44,20 @@ Future<void> navigateToCodexLog(
     }
 
     if (user != null && firebaseReady) {
-      ref
-          .read(firestoreServiceProvider)
-          .incrementTruthPoints(user.uid, points: 2);
+      unawaited(
+        ref.read(firestoreServiceProvider).awardTruthPointsOnce(
+          userId: user.uid,
+          claimKey: CodexTruthPoints.artifactOpenClaim(target.id),
+          points: CodexTruthPoints.storyOpen,
+        ),
+      );
     }
+    final resolvedTarget = target;
     await Navigator.of(context, rootNavigator: true).push(
-      buildCodexSlideRoute(ReaderScreen(artifact: target)),
+      buildCodexReadingRoute(
+        metadata: CodexReadingPortalMetadata.fromArtifact(resolvedTarget),
+        builder: (_) => ReaderScreen(artifact: resolvedTarget),
+      ),
     );
     return;
   }
@@ -79,11 +90,72 @@ Future<void> navigateToCodexLog(
   }
 
   if (user != null && firebaseReady) {
-    ref
-        .read(firestoreServiceProvider)
-        .incrementTruthPoints(user.uid, points: 2);
+    unawaited(
+      ref.read(firestoreServiceProvider).awardTruthPointsOnce(
+        userId: user.uid,
+        claimKey: CodexTruthPoints.loreOpenClaim(link.division, loreTarget.id),
+        points: CodexTruthPoints.storyOpen,
+      ),
+    );
   }
+  final resolvedLore = loreTarget;
   await Navigator.of(context, rootNavigator: true).push(
-    buildCodexSlideRoute(LoreEntryDetailScreen(entry: loreTarget)),
+    buildCodexReadingRoute(
+      metadata: CodexReadingPortalMetadata.fromLoreEntry(resolvedLore),
+      builder: (_) => LoreEntryDetailScreen(entry: resolvedLore),
+    ),
   );
+}
+
+/// Tracks dwell time and scroll position on a reading screen so Truth Points
+/// for finishing a log are awarded only after reaching the end of the text.
+class CodexReadCompletionTracker {
+  CodexReadCompletionTracker({
+    required this.scrollController,
+    required this.onCompleted,
+    this.minDwell = const Duration(seconds: 4),
+    this.bottomTolerance = 80.0,
+    this.shortContentThreshold = 48.0,
+  });
+
+  final ScrollController scrollController;
+  final VoidCallback onCompleted;
+  final Duration minDwell;
+  final double bottomTolerance;
+  final double shortContentThreshold;
+
+  Timer? _dwellTimer;
+  bool _started = false;
+  bool _dwellSatisfied = false;
+  bool _completed = false;
+  bool _disposed = false;
+
+  void start() {
+    if (_started || _disposed) return;
+    _started = true;
+    scrollController.addListener(_check);
+    _dwellTimer = Timer(minDwell, () {
+      _dwellSatisfied = true;
+      _check();
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _check());
+  }
+
+  void _check() {
+    if (_disposed || _completed || !_dwellSatisfied) return;
+    if (!scrollController.hasClients) return;
+    final pos = scrollController.position;
+    final fitsOnScreen = pos.maxScrollExtent <= shortContentThreshold;
+    final reachedBottom = pos.pixels >= pos.maxScrollExtent - bottomTolerance;
+    if (fitsOnScreen || reachedBottom) {
+      _completed = true;
+      onCompleted();
+    }
+  }
+
+  void dispose() {
+    _disposed = true;
+    _dwellTimer?.cancel();
+    scrollController.removeListener(_check);
+  }
 }

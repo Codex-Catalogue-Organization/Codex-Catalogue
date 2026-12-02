@@ -7,6 +7,7 @@ import '../../providers/codex_providers.dart';
 import '../../services/vault_local_service.dart';
 import '../../widgets/codex_ambient_shell.dart';
 import '../../widgets/codex_components.dart';
+import '../../widgets/codex_reading_portal.dart';
 import '../auth/auth_screen.dart';
 import '../reader/reader_screen.dart';
 
@@ -174,8 +175,12 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
                             return;
                           }
                           Navigator.of(ctx).push(
-                            buildCodexSlideRoute(
-                              ReaderScreen(artifact: entry.artifact),
+                            buildCodexReadingRoute(
+                              metadata: CodexReadingPortalMetadata.fromArtifact(
+                                entry.artifact,
+                              ),
+                              builder: (_) =>
+                                  ReaderScreen(artifact: entry.artifact),
                             ),
                           );
                         },

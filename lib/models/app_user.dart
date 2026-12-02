@@ -1,17 +1,47 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'lore_entry.dart';
+
+/// Authoritative Truth Points rules & Level-2 Scribe threshold.
+abstract final class CodexTruthPoints {
+  static const int level2Threshold = 25;
+  static const int storyOpen = 2;
+  static const int storyComplete = 4;
+  static const int voteArtifact = 2;
+  static const int logCreate = 5;
+
+  static String artifactOpenClaim(String artifactId) => 'open_art_$artifactId';
+  static String artifactCompleteClaim(String artifactId) =>
+      'complete_art_$artifactId';
+  static String loreOpenClaim(ArchiveDivision division, String entryId) =>
+      'open_lore_${division.name}_$entryId';
+  static String loreCompleteClaim(ArchiveDivision division, String entryId) =>
+      'complete_lore_${division.name}_$entryId';
+  static String voteArtifactClaim(String artifactId) => 'vote_art_$artifactId';
+  static String createLogClaim(String divisionKey, String docId) =>
+      'create_${divisionKey}_$docId';
+}
 
 enum UserRole {
   reader('READER', 'The Seeker'),
-  author('AUTHOR', 'The Clairvoyance'),
+  author('AUTHOR', 'The Seer'),
   moderator('MODERATOR', 'The Inquisitor'),
-  admin('ADMIN', 'The Overseer');
+  admin('ADMIN', 'The Overseer'),
+  // Secretive singleton sovereign role: retained internally, never surfaced in UI labels.
+  superAdmin('SUPER_ADMIN', 'The Overseer', secretTitle: 'The Puppeteer');
 
-  const UserRole(this.firestoreValue, this.defaultInUniverseTitle);
+  const UserRole(
+    this.firestoreValue,
+    this.defaultInUniverseTitle, {
+    this.secretTitle,
+  });
   final String firestoreValue;
   final String defaultInUniverseTitle;
+  final String? secretTitle;
 
-  bool get isCouncil => this == UserRole.moderator || this == UserRole.admin;
-  bool get isAdmin => this == UserRole.admin;
+  bool get isSuperAdmin => this == UserRole.superAdmin;
+  bool get isAdmin =>
+      this == UserRole.admin || this == UserRole.superAdmin;
+  bool get isCouncil => this == UserRole.moderator || isAdmin;
 
   static UserRole fromString(String? value) => UserRole.values.firstWhere(
     (r) => r.firestoreValue.toUpperCase() == value?.toUpperCase(),
@@ -27,10 +57,24 @@ class AppUser {
     this.role = UserRole.reader,
     this.inUniverseRole = 'The Seeker',
     this.vanguardBranch,
+    this.authorBranch,
     this.truthPoints = 0,
+    this.assignedLevel,
     this.bookmarkedArtifactIds = const [],
     required this.createdAt,
   });
+
+  static const level2Branches = <String>[
+    'The Adventurer',
+    'The Enforcer',
+    'The Architect',
+    'The Observer',
+  ];
+
+  static const level3Branches = <String>[
+    'The Seer',
+    'The Sage',
+  ];
 
   final String uid;
   final String displayName;
@@ -38,29 +82,86 @@ class AppUser {
   final UserRole role;
   final String inUniverseRole;
   final String? vanguardBranch;
+  final String? authorBranch;
   final int truthPoints;
+  final int? assignedLevel;
   final List<String> bookmarkedArtifactIds;
   final DateTime createdAt;
 
+  /// Truth Points only progress users up to Level 3.
+  /// Level 4 (The Inquisitor) requires Admin/Super Admin assignment;
+  /// Level 5 (The Overseer) requires Super Admin assignment.
   int get hierarchyLevel {
     final tpLevel = switch (truthPoints) {
-      >= 500 => 5,
-      >= 250 => 4,
       >= 100 => 3,
       >= 25 => 2,
       _ => 1,
     };
     final roleFloor = switch (role) {
+      UserRole.superAdmin => 5,
       UserRole.admin => 5,
       UserRole.moderator => 4,
       UserRole.author => 3,
       UserRole.reader => 1,
     };
-    return tpLevel > roleFloor ? tpLevel : roleFloor;
+    final granted = (assignedLevel ?? 1).clamp(1, 5);
+    var resolved = tpLevel > roleFloor ? tpLevel : roleFloor;
+    if (granted > resolved) resolved = granted;
+    return resolved;
   }
+
+  /// Only Level 2+ users (>= 25 Truth Points) or elevated roles can create logs.
+  bool get canCreateLogs => hierarchyLevel >= 2;
+
+  /// Returns selectable lore branches for the user's current level (2 or 3).
+  List<String> get availableBranches => switch (hierarchyLevel) {
+    2 => level2Branches,
+    3 => level3Branches,
+    _ => const [],
+  };
+
+  /// Returns the active branch name for Level 2 or Level 3, or null on other tiers.
+  String? get activeBranch => switch (hierarchyLevel) {
+    2 => level2Branches.contains(vanguardBranch)
+        ? vanguardBranch!
+        : level2Branches.first,
+    3 => level3Branches.contains(authorBranch)
+        ? authorBranch!
+        : level3Branches.first,
+    _ => null,
+  };
+
+  bool canAssignLevel(int targetLevel) {
+    if (targetLevel <= 4) return role.isAdmin;
+    if (targetLevel == 5) return role.isSuperAdmin;
+    return false;
+  }
+
+  bool canAssignRole(UserRole targetRole) {
+    // Only 1 Super Admin may exist (set directly in Firestore).
+    if (targetRole == UserRole.superAdmin) return false;
+    if (targetRole == UserRole.admin) return role.isSuperAdmin;
+    return role.isAdmin;
+  }
+
+  int get truthPointsToLevel2 =>
+      (CodexTruthPoints.level2Threshold - truthPoints).clamp(
+        0,
+        CodexTruthPoints.level2Threshold,
+      );
 
   static const _autoGeneratedTitles = <String>{
     'The Seeker',
+    'The Adventurer',
+    'The Enforcer',
+    'The Architect',
+    'The Observer',
+    'The Seer',
+    'The Sage',
+    'The Inquisitor',
+    'The Overseer',
+    'The Puppeteer',
+    // Legacy rank titles migrated automatically on load
     'The Initiate',
     'The Chronicler',
     'The Archivist',
@@ -68,37 +169,46 @@ class AppUser {
     'The Clairvoyance',
     'The Senior Scribe',
     'The Grand Scribe',
-    'The Inquisitor',
     'The High Inquisitor',
-    'The Overseer',
   };
 
-  static String titleFor({required UserRole role, required int level}) =>
-      switch (role) {
-        UserRole.admin => 'The Overseer',
-        UserRole.moderator =>
-          level >= 5 ? 'The High Inquisitor' : 'The Inquisitor',
-        UserRole.author => switch (level) {
-          >= 5 => 'The Grand Scribe',
-          4 => 'The Senior Scribe',
-          _ => 'The Clairvoyance',
-        },
-        UserRole.reader => switch (level) {
-          >= 5 => 'The Ascendant Seeker',
-          4 => 'The Archivist',
-          3 => 'The Chronicler',
-          2 => 'The Initiate',
-          _ => 'The Seeker',
-        },
-      };
+  static String titleFor({
+    required UserRole role,
+    required int level,
+    String? vanguardBranch,
+    String? authorBranch,
+  }) {
+    if (role == UserRole.superAdmin || role == UserRole.admin || level >= 5) {
+      return 'The Overseer';
+    }
+    if (role == UserRole.moderator || level == 4) {
+      return 'The Inquisitor';
+    }
+    if (role == UserRole.author || level == 3) {
+      return level3Branches.contains(authorBranch)
+          ? authorBranch!
+          : level3Branches.first;
+    }
+    if (level == 2) {
+      return level2Branches.contains(vanguardBranch)
+          ? vanguardBranch!
+          : level2Branches.first;
+    }
+    return 'The Seeker';
+  }
 
-  /// Resolves the dynamic rank title unless a bespoke non-default title was assigned.
+  /// Resolves the visible rank title, masking any secretive internal title.
   String get rankTitle {
     final trimmed = inUniverseRole.trim();
     if (trimmed.isNotEmpty && !_autoGeneratedTitles.contains(trimmed)) {
       return trimmed;
     }
-    return titleFor(role: role, level: hierarchyLevel);
+    return titleFor(
+      role: role,
+      level: hierarchyLevel,
+      vanguardBranch: vanguardBranch,
+      authorBranch: authorBranch,
+    );
   }
 
   Map<String, dynamic> toMap() => {
@@ -107,7 +217,9 @@ class AppUser {
     'role': role.firestoreValue,
     'inUniverseRole': inUniverseRole,
     'vanguardBranch': vanguardBranch,
+    if (authorBranch != null) 'authorBranch': authorBranch,
     'truthPoints': truthPoints,
+    if (assignedLevel != null) 'assignedLevel': assignedLevel,
     'bookmarkedArtifactIds': bookmarkedArtifactIds,
     'createdAt': Timestamp.fromDate(createdAt),
   };
@@ -115,6 +227,8 @@ class AppUser {
   factory AppUser.fromMap(String uid, Map<String, dynamic> map) {
     final role = UserRole.fromString(map['role'] as String?);
     final truthPoints = (map['truthPoints'] as num?)?.toInt() ?? 0;
+    final rawAssigned = (map['assignedLevel'] as num?)?.toInt();
+    final assignedLevel = rawAssigned?.clamp(1, 5);
     final rawCreated = map['createdAt'];
     final created = switch (rawCreated) {
       Timestamp t => t.toDate(),
@@ -129,7 +243,9 @@ class AppUser {
       inUniverseRole:
           (map['inUniverseRole'] as String?) ?? role.defaultInUniverseTitle,
       vanguardBranch: map['vanguardBranch'] as String?,
+      authorBranch: map['authorBranch'] as String?,
       truthPoints: truthPoints,
+      assignedLevel: assignedLevel,
       bookmarkedArtifactIds:
           (map['bookmarkedArtifactIds'] as List<dynamic>?)
               ?.map((e) => e.toString())
@@ -144,7 +260,9 @@ class AppUser {
       role: draft.role,
       inUniverseRole: draft.rankTitle,
       vanguardBranch: draft.vanguardBranch,
+      authorBranch: draft.authorBranch,
       truthPoints: draft.truthPoints,
+      assignedLevel: draft.assignedLevel,
       bookmarkedArtifactIds: draft.bookmarkedArtifactIds,
       createdAt: draft.createdAt,
     );

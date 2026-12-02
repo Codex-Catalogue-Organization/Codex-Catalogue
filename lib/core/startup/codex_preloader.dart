@@ -6,6 +6,9 @@ import '../../features/landing/arcane_backdrop.dart';
 import '../../features/landing/ethereal_mist_overlay.dart';
 import '../../models/lore_entry.dart';
 import '../../providers/codex_providers.dart';
+import '../../widgets/codex_ambient_shell.dart';
+import '../../widgets/codex_backdrop_painters.dart';
+import '../../widgets/codex_page_transition.dart';
 import '../../widgets/floating_runes_overlay.dart';
 import '../theme/codex_theme.dart';
 import '../theme/codex_tokens.dart';
@@ -31,6 +34,7 @@ abstract final class CodexPreloader {
 
     onProgress(0.15, 'Attuning arcane typography...');
     _touchTypography(palette);
+    CodexTheme.warmUpAll();
     if (!isTest) {
       try {
         await GoogleFonts.pendingFonts().timeout(_networkTimeout);
@@ -56,21 +60,18 @@ abstract final class CodexPreloader {
     MistSpriteCache.warmUp();
     RuneAuraSpriteCache.warmUp(palette.accent, violet);
     ArcaneSealCache.warmUp(palette, violet);
+    PageTransitionCache.warmUp(palette);
 
     await Future<void>.delayed(Duration.zero);
     if (!context.mounted) return;
-    onProgress(0.82, 'Pre-baking Sanctum & Mark rituals...');
-    RitualAnimationCache.warmUp();
-
-    await Future<void>.delayed(Duration.zero);
-    if (!context.mounted) return;
-    onProgress(0.94, 'Synchronizing Sanctum state...');
+    onProgress(0.86, 'Synchronizing Sanctum state...');
     await _warmInitialData(ref, isTest: isTest);
 
     onProgress(1.0, 'Sanctum ready');
   }
 
   static void _touchTypography(CodexPalette p) {
+    CodexTypography.warmUp();
     CodexTypography.screenTitle(p.textPrimary);
     CodexTypography.dossierTitle(p.accent);
     CodexTypography.cardTitle(p.textPrimary);
@@ -130,11 +131,15 @@ abstract final class CodexPreloader {
     ]);
   }
 
-  /// Clears all persistent GPU animation caches (used on hot reload or tests).
+  /// Clears all persistent GPU animation & shader caches (used on hot reload,
+  /// memory pressure, or tests).
   static void clearAnimationCaches() {
     MistSpriteCache.clear();
     RuneAuraSpriteCache.clear();
     ArcaneSealCache.clear();
     RitualAnimationCache.clear();
+    PageTransitionCache.clear();
+    clearAmbientShaderCache();
+    CustomBaseBackdropPainter.clearShaderCache();
   }
 }

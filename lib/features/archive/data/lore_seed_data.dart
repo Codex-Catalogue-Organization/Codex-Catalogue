@@ -13,7 +13,7 @@ final kSeedRealms = <LoreEntry>[
     dossierContent:
         'Surveyors crossing the Ashen Meridian report that compasses spin toward whichever regret the traveler remembers most vividly.\n\n'
         'At intervals of roughly seven hours, the horizon fractures into vertical bronze seams. Objects dropped into the ash do not fall; instead they drift laterally until claimed by an unseen tide beneath the arches.\n\n'
-        'The Puppeteer has restricted expedition windows to single-bell intervals, noting that prolonged exposure causes Seekers to recall events belonging to earlier scribes.',
+        'The Council has restricted expedition windows to single-bell intervals, noting that prolonged exposure causes Seekers to recall events belonging to earlier scribes.',
     attributes: const {
       'Planar Stability': 'Unstable · Tidal Drift',
       'Governing Force': 'Residual Mnemonic Gravity',

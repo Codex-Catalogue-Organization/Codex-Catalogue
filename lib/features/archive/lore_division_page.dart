@@ -2,10 +2,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/theme/codex_theme.dart';
 import '../../core/theme/codex_tokens.dart';
+import '../../models/app_user.dart';
 import '../../models/lore_entry.dart';
 import '../../providers/codex_providers.dart';
 import '../../widgets/codex_ambient_shell.dart';
 import '../../widgets/codex_components.dart';
+import '../../widgets/codex_reading_portal.dart';
 import '../auth/auth_screen.dart';
 import 'lore_entry_detail_screen.dart';
 
@@ -68,12 +70,22 @@ class _LoreDivisionPageState extends ConsumerState<LoreDivisionPage>
       return;
     }
 
+    rootNav.push(
+      buildCodexReadingRoute(
+        metadata: CodexReadingPortalMetadata.fromLoreEntry(entry),
+        builder: (_) => LoreEntryDetailScreen(entry: entry),
+      ),
+    );
     if (ref.read(firebaseReadyProvider)) {
-      ref
-          .read(firestoreServiceProvider)
-          .incrementTruthPoints(user.uid, points: 2);
+      final fs = ref.read(firestoreServiceProvider);
+      Future<void>.delayed(const Duration(milliseconds: 900), () {
+        fs.awardTruthPointsOnce(
+          userId: user.uid,
+          claimKey: CodexTruthPoints.loreOpenClaim(entry.division, entry.id),
+          points: CodexTruthPoints.storyOpen,
+        );
+      });
     }
-    rootNav.push(buildCodexSlideRoute(LoreEntryDetailScreen(entry: entry)));
   }
 
   List<String> _extractClassifications(List<LoreEntry> source) {
@@ -343,9 +355,7 @@ class _LoreEntryCardState extends State<_LoreEntryCard> {
         child: InkWell(
           onTap: widget.onTap,
           borderRadius: BorderRadius.circular(8),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            clipBehavior: Clip.antiAlias,
+          child: Container(
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topLeft,
@@ -384,7 +394,14 @@ class _LoreEntryCardState extends State<_LoreEntryCard> {
                   top: 0,
                   bottom: 0,
                   width: 4,
-                  child: ColoredBox(color: classColor),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: classColor,
+                      borderRadius: const BorderRadius.horizontal(
+                        left: Radius.circular(7),
+                      ),
+                    ),
+                  ),
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(17, 13, 13, 13),

@@ -550,6 +550,72 @@ abstract final class CodexMarkup {
       composing: TextRange.empty,
     );
   }
+
+  /// Splits [content] into non-empty text blocks while preserving exact leading,
+  /// intermediate, and trailing blank lines as well as per-line indentation.
+  static ({
+    int leadingBlankLines,
+    List<({String text, int blankLinesAfter})> blocks,
+    int trailingBlankLines,
+  })
+  splitParagraphLayout(String content) {
+    final normalized = content.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+    if (normalized.isEmpty) {
+      return (leadingBlankLines: 0, blocks: const [], trailingBlankLines: 0);
+    }
+
+    final lines = normalized.split('\n');
+    final blocks = <String>[];
+    final gaps = <int>[];
+    final currentLines = <String>[];
+    var leadingBlankLines = 0;
+    var pendingBlankLines = 0;
+
+    for (final line in lines) {
+      if (line.trim().isEmpty) {
+        if (currentLines.isNotEmpty) {
+          blocks.add(currentLines.join('\n'));
+          currentLines.clear();
+          pendingBlankLines = 1;
+        } else if (blocks.isEmpty) {
+          leadingBlankLines++;
+        } else {
+          pendingBlankLines++;
+        }
+      } else {
+        if (blocks.isNotEmpty && currentLines.isEmpty) {
+          gaps.add(pendingBlankLines);
+          pendingBlankLines = 0;
+        }
+        currentLines.add(line);
+      }
+    }
+
+    if (currentLines.isNotEmpty) {
+      blocks.add(currentLines.join('\n'));
+    }
+
+    final resolvedBlocks = [
+      for (var i = 0; i < blocks.length; i++)
+        (
+          text: blocks[i],
+          blankLinesAfter: i < gaps.length ? gaps[i] : 0,
+        ),
+    ];
+
+    return (
+      leadingBlankLines: blocks.isEmpty ? 0 : leadingBlankLines,
+      blocks: resolvedBlocks,
+      trailingBlankLines: blocks.isEmpty ? 0 : pendingBlankLines,
+    );
+  }
+
+  /// Splits [content] into non-empty text blocks while counting the exact
+  /// number of blank lines between consecutive blocks and preserving
+  /// leading indentation on every line.
+  static List<({String text, int blankLinesAfter})> splitParagraphsWithSpacing(
+    String content,
+  ) => splitParagraphLayout(content).blocks;
 }
 
 abstract final class CodexCipher {

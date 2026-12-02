@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../core/theme/codex_tokens.dart';
+import 'codex_backdrop_style.dart';
 
 enum ArtifactSection {
   description('description', 'Description'),
@@ -92,6 +93,7 @@ class Artifact {
     this.stagedImageBase64,
     this.sectionOrder = kDefaultArtifactSectionOrder,
     this.memorandums = const [],
+    this.backdropStyle,
     this.hasPendingRevision = false,
     this.pendingRevision,
     required this.authorId,
@@ -119,6 +121,7 @@ class Artifact {
   final String? stagedImageBase64;
   final List<ArtifactSection> sectionOrder;
   final List<String> memorandums;
+  final CodexBackdropStyle? backdropStyle;
   final bool hasPendingRevision;
   final Map<String, dynamic>? pendingRevision;
   final String authorId;
@@ -238,6 +241,8 @@ class Artifact {
     bool clearStagedImage = false,
     List<ArtifactSection>? sectionOrder,
     List<String>? memorandums,
+    CodexBackdropStyle? backdropStyle,
+    bool clearBackdropStyle = false,
     bool? hasPendingRevision,
     Map<String, dynamic>? pendingRevision,
     bool clearPendingRevision = false,
@@ -268,6 +273,9 @@ class Artifact {
         clearStagedImage ? null : (stagedImageBase64 ?? this.stagedImageBase64),
     sectionOrder: sectionOrder ?? this.sectionOrder,
     memorandums: memorandums ?? this.memorandums,
+    backdropStyle: clearBackdropStyle
+        ? null
+        : (backdropStyle ?? this.backdropStyle),
     hasPendingRevision: hasPendingRevision ?? this.hasPendingRevision,
     pendingRevision: clearPendingRevision
         ? null
@@ -298,6 +306,7 @@ class Artifact {
     'stagedImageBase64': stagedImageBase64,
     'sectionOrder': sectionOrder.map((s) => s.key).toList(),
     'memorandums': memorandums,
+    'backdropStyle': backdropStyle?.toMap(),
     'hasPendingRevision': hasPendingRevision,
     if (pendingRevision != null) 'pendingRevision': pendingRevision,
     'authorId': authorId,
@@ -341,6 +350,7 @@ class Artifact {
     'chapterContent': chapterContent,
     'sectionOrder': sectionOrder.map((s) => s.key).toList(),
     'memorandums': memorandums,
+    'backdropStyle': backdropStyle?.toMap(),
     if (stagedImageBase64 != null) 'stagedImageBase64': stagedImageBase64,
   };
 
@@ -348,6 +358,10 @@ class Artifact {
     final rev = pendingRevision;
     if (!hasPendingRevision || rev == null) return this;
     final rawSectionOrder = rev['sectionOrder'];
+    final hasBackdropKey = rev.containsKey('backdropStyle');
+    final revBackdrop = hasBackdropKey
+        ? CodexBackdropStyle.tryFromMap(rev['backdropStyle'])
+        : backdropStyle;
     return copyWith(
       title: (rev['title'] as String?) ?? title,
       description: (rev['description'] as String?) ?? description,
@@ -367,6 +381,8 @@ class Artifact {
       memorandums: rev.containsKey('memorandums')
           ? parseMemorandums(rev['memorandums'])
           : memorandums,
+      backdropStyle: revBackdrop,
+      clearBackdropStyle: hasBackdropKey && rev['backdropStyle'] == null,
     );
   }
 
@@ -402,6 +418,7 @@ class Artifact {
         rawSectionOrder is List ? rawSectionOrder : null,
       ),
       memorandums: parseMemorandums(map['memorandums']),
+      backdropStyle: CodexBackdropStyle.tryFromMap(map['backdropStyle']),
       hasPendingRevision: (map['hasPendingRevision'] as bool?) ?? false,
       pendingRevision: parseRevisionMap(map['pendingRevision']),
       authorId: (map['authorId'] as String?) ?? '',

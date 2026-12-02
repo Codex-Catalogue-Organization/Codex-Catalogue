@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -20,9 +21,12 @@ final authServiceProvider = Provider<AuthService>((ref) => AuthService());
 final firestoreServiceProvider = Provider<FirestoreService>(
   (ref) => FirestoreService(),
 );
-final githubImageServiceProvider = Provider<GithubImageService>(
-  (ref) => GithubImageService(),
-);
+final githubImageServiceProvider = Provider<GithubImageService>((ref) {
+  final ready = ref.watch(firebaseReadyProvider);
+  return GithubImageService(
+    firestore: ready ? FirebaseFirestore.instance : null,
+  );
+});
 final vaultLocalServiceProvider = Provider<VaultLocalService>(
   (ref) => VaultLocalService(),
 );
@@ -78,6 +82,7 @@ final globalThemeModeProvider = StateProvider<CodexThemeMode>(
 final readerThemeOverrideProvider = StateProvider<CodexThemeMode?>(
   (ref) => null,
 );
+final readerBackdropEnabledProvider = StateProvider<bool>((ref) => true);
 final readerFontSizeProvider = StateProvider<double>((ref) => 17.0);
 
 final selectedAnomalyClassProvider = StateProvider<AnomalyClass?>(
@@ -179,6 +184,15 @@ final totalPendingCouncilCountProvider = Provider<int>((ref) {
     total += ref.watch(pendingLoreEntriesProvider(div)).valueOrNull?.length ?? 0;
   }
   return total;
+});
+
+final allUsersProvider = StreamProvider<List<AppUser>>((ref) {
+  final ready = ref.watch(firebaseReadyProvider);
+  final user = ref.watch(currentUserProvider).valueOrNull;
+  if (!ready || user == null || !user.role.isAdmin) {
+    return Stream.value(const []);
+  }
+  return ref.watch(firestoreServiceProvider).watchAllUsers();
 });
 
 final archiveDivisionCountProvider =

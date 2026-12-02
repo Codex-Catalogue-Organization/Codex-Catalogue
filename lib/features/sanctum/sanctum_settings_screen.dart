@@ -153,6 +153,8 @@ class _SanctumSettingsScreenState extends ConsumerState<SanctumSettingsScreen> {
   final _branchCtrl = TextEditingController(text: 'main');
   final _patCtrl = TextEditingController();
   bool _loadedGithub = false;
+  bool _savingGithub = false;
+  GithubConfig? _loadedGithubCfg;
 
   @override
   void dispose() {
@@ -172,18 +174,42 @@ class _SanctumSettingsScreenState extends ConsumerState<SanctumSettingsScreen> {
     _repoCtrl.text = cfg.repo;
     _branchCtrl.text = cfg.branch;
     _patCtrl.text = cfg.pat;
+    setState(() => _loadedGithubCfg = cfg);
   }
 
   Future<void> _saveGithubConfig() async {
-    await ref.read(githubImageServiceProvider).saveLocalConfig(
-      GithubConfig(
-        owner: _ownerCtrl.text,
-        repo: _repoCtrl.text,
-        branch: _branchCtrl.text.isEmpty ? 'main' : _branchCtrl.text,
-        pat: _patCtrl.text,
-      ),
-    );
-    if (mounted) showCodexToast(context, 'GitHub asset config saved');
+    if (_savingGithub) return;
+    setState(() => _savingGithub = true);
+    try {
+      final service = ref.read(githubImageServiceProvider);
+      final cfg = GithubConfig(
+        owner: _ownerCtrl.text.trim(),
+        repo: _repoCtrl.text.trim(),
+        branch: _branchCtrl.text.trim().isEmpty
+            ? 'main'
+            : _branchCtrl.text.trim(),
+        pat: _patCtrl.text.trim(),
+      );
+      if (service.hasRemoteBackend) {
+        await service.saveGlobalConfig(cfg);
+      } else {
+        await service.saveLocalConfig(cfg);
+      }
+      if (!mounted) return;
+      setState(() => _loadedGithubCfg = cfg);
+      showCodexToast(
+        context,
+        service.hasRemoteBackend
+            ? 'Global GitHub asset config saved'
+            : 'GitHub asset config saved locally',
+      );
+    } catch (e) {
+      if (mounted) {
+        showCodexToast(context, 'Failed to save GitHub config: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _savingGithub = false);
+    }
   }
 
   @override
@@ -387,45 +413,63 @@ class _SanctumSettingsScreenState extends ConsumerState<SanctumSettingsScreen> {
                               'GitHub Relic Repository Config',
                               style: CodexTypography.button(p.accent),
                             ),
-                            const SizedBox(height: 10),
-                            TextField(
-                              controller: _ownerCtrl,
-                              style: CodexTypography.body(p.textPrimary),
-                              decoration: const InputDecoration(
-                                hintText: 'GitHub Owner',
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            TextField(
-                              controller: _repoCtrl,
-                              style: CodexTypography.body(p.textPrimary),
-                              decoration: const InputDecoration(
-                                hintText: 'Repository Name',
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            TextField(
-                              controller: _branchCtrl,
-                              style: CodexTypography.body(p.textPrimary),
-                              decoration: const InputDecoration(
-                                hintText: 'Branch (main)',
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            TextField(
-                              controller: _patCtrl,
-                              obscureText: true,
-                              style: CodexTypography.body(p.textPrimary),
-                              decoration: const InputDecoration(
-                                hintText: 'Fine-grained PAT (contents:write)',
-                              ),
+                            const SizedBox(height: 6),
+                            Text(
+                              user.role.isAdmin
+                                  ? 'Shared globally across all Council admins & moderators via Firestore (admin_secrets/github).'
+                                  : 'Shared global relic repository managed by Admins.',
+                              style: CodexTypography.metadata(p.textMuted),
                             ),
                             const SizedBox(height: 10),
-                            CodexButton(
-                              label: 'Save GitHub Config',
-                              filled: false,
-                              onTap: _saveGithubConfig,
-                            ),
+                            if (user.role.isAdmin) ...[
+                              TextField(
+                                controller: _ownerCtrl,
+                                style: CodexTypography.body(p.textPrimary),
+                                decoration: const InputDecoration(
+                                  hintText: 'GitHub Owner',
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              TextField(
+                                controller: _repoCtrl,
+                                style: CodexTypography.body(p.textPrimary),
+                                decoration: const InputDecoration(
+                                  hintText: 'Repository Name',
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              TextField(
+                                controller: _branchCtrl,
+                                style: CodexTypography.body(p.textPrimary),
+                                decoration: const InputDecoration(
+                                  hintText: 'Branch (main)',
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              TextField(
+                                controller: _patCtrl,
+                                obscureText: true,
+                                style: CodexTypography.body(p.textPrimary),
+                                decoration: const InputDecoration(
+                                  hintText: 'Fine-grained PAT (contents:write)',
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              CodexButton(
+                                label: _savingGithub
+                                    ? 'Saving Global Config...'
+                                    : 'Save Global GitHub Config',
+                                filled: false,
+                                onTap: _savingGithub ? null : _saveGithubConfig,
+                              ),
+                            ] else ...[
+                              Text(
+                                _loadedGithubCfg?.isConfigured == true
+                                    ? '${_loadedGithubCfg!.owner}/${_loadedGithubCfg!.repo} (${_loadedGithubCfg!.normalizedBranch})'
+                                    : 'No global repository configured yet.',
+                                style: CodexTypography.body(p.textPrimary),
+                              ),
+                            ],
                           ],
                         ),
                       ),

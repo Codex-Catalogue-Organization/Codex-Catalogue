@@ -135,7 +135,17 @@ class CodexPalette extends ThemeExtension<CodexPalette> {
 }
 
 abstract final class CodexTypography {
-  static TextStyle screenTitle(Color color) => GoogleFonts.cinzel(
+  static final TextStyle _cinzelBase = GoogleFonts.cinzel();
+  static final TextStyle _garamondBase = GoogleFonts.cormorantGaramond();
+  static final TextStyle _figtreeBase = GoogleFonts.figtree();
+
+  static void warmUp() {
+    _cinzelBase;
+    _garamondBase;
+    _figtreeBase;
+  }
+
+  static TextStyle screenTitle(Color color) => _cinzelBase.copyWith(
     fontSize: 17,
     fontWeight: FontWeight.w700,
     height: 1.2,
@@ -143,21 +153,21 @@ abstract final class CodexTypography {
     color: color,
   );
 
-  static TextStyle dossierTitle(Color color) => GoogleFonts.cinzel(
+  static TextStyle dossierTitle(Color color) => _cinzelBase.copyWith(
     fontSize: 15,
     fontWeight: FontWeight.w700,
     height: 1.2,
     color: color,
   );
 
-  static TextStyle warningHeading(Color color) => GoogleFonts.cinzel(
+  static TextStyle warningHeading(Color color) => _cinzelBase.copyWith(
     fontSize: 16,
     fontWeight: FontWeight.w700,
     height: 1.2,
     color: color,
   );
 
-  static TextStyle cardTitle(Color color) => GoogleFonts.cormorantGaramond(
+  static TextStyle cardTitle(Color color) => _garamondBase.copyWith(
     fontSize: 19,
     fontWeight: FontWeight.w600,
     height: 1.15,
@@ -165,28 +175,28 @@ abstract final class CodexTypography {
   );
 
   static TextStyle transcript(Color color, {double fontSize = 17}) =>
-      GoogleFonts.cormorantGaramond(
+      _garamondBase.copyWith(
         fontSize: fontSize,
         fontWeight: FontWeight.w400,
         height: 1.55,
         color: color,
       );
 
-  static TextStyle textArea(Color color) => GoogleFonts.cormorantGaramond(
+  static TextStyle textArea(Color color) => _garamondBase.copyWith(
     fontSize: 15,
     fontWeight: FontWeight.w400,
     height: 1.4,
     color: color,
   );
 
-  static TextStyle body(Color color) => GoogleFonts.figtree(
+  static TextStyle body(Color color) => _figtreeBase.copyWith(
     fontSize: 13,
     fontWeight: FontWeight.w400,
     height: 1.45,
     color: color,
   );
 
-  static TextStyle button(Color color) => GoogleFonts.figtree(
+  static TextStyle button(Color color) => _figtreeBase.copyWith(
     fontSize: 13,
     fontWeight: FontWeight.w600,
     height: 1.45,
@@ -194,35 +204,35 @@ abstract final class CodexTypography {
   );
 
   static TextStyle dossierLabel(Color color, {bool active = false}) =>
-      GoogleFonts.figtree(
+      _figtreeBase.copyWith(
         fontSize: 12,
         fontWeight: active ? FontWeight.w600 : FontWeight.w400,
         height: 1.45,
         color: color,
       );
 
-  static TextStyle chip(Color color) => GoogleFonts.figtree(
+  static TextStyle chip(Color color) => _figtreeBase.copyWith(
     fontSize: 11.5,
     fontWeight: FontWeight.w600,
     height: 1.45,
     color: color,
   );
 
-  static TextStyle metadata(Color color) => GoogleFonts.figtree(
+  static TextStyle metadata(Color color) => _figtreeBase.copyWith(
     fontSize: 11.5,
     fontWeight: FontWeight.w400,
     height: 1.45,
     color: color,
   );
 
-  static TextStyle artifactId(Color color) => GoogleFonts.figtree(
+  static TextStyle artifactId(Color color) => _figtreeBase.copyWith(
     fontSize: 11,
     fontWeight: FontWeight.w600,
     height: 1.45,
     color: color,
   );
 
-  static TextStyle fallbackCaption(Color color) => GoogleFonts.figtree(
+  static TextStyle fallbackCaption(Color color) => _figtreeBase.copyWith(
     fontSize: 11,
     fontWeight: FontWeight.w600,
     height: 1.45,
@@ -230,7 +240,7 @@ abstract final class CodexTypography {
     color: color,
   );
 
-  static TextStyle badge(Color color) => GoogleFonts.figtree(
+  static TextStyle badge(Color color) => _figtreeBase.copyWith(
     fontSize: 10.5,
     fontWeight: FontWeight.w600,
     height: 1.45,
@@ -238,7 +248,7 @@ abstract final class CodexTypography {
   );
 
   static TextStyle navLabel(Color color, {bool active = false}) =>
-      GoogleFonts.figtree(
+      _figtreeBase.copyWith(
         fontSize: 10.5,
         fontWeight: active ? FontWeight.w600 : FontWeight.w400,
         height: 1.45,

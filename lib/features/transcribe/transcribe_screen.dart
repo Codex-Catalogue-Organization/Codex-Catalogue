@@ -1,20 +1,27 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../core/markup/codex_markup_controller.dart';
+import '../../core/media/codex_image_processor.dart';
 import '../../core/theme/codex_theme.dart';
 import '../../core/theme/codex_tokens.dart';
+import '../../models/app_user.dart';
 import '../../models/artifact.dart';
+import '../../models/codex_backdrop_style.dart';
 import '../../models/lore_entry.dart';
 import '../../providers/codex_providers.dart';
 import '../../widgets/codex_ambient_shell.dart';
 import '../../widgets/codex_components.dart';
+import '../../widgets/codex_reading_portal.dart';
 import '../auth/auth_screen.dart';
+import 'widgets/backdrop_customizer_section.dart';
 import 'widgets/chapter_composer.dart';
 import 'widgets/memorandum_editor_section.dart';
+import 'widgets/relic_crop_dialog.dart';
 
 class TranscribeScreen extends ConsumerStatefulWidget {
   const TranscribeScreen({super.key});
@@ -25,6 +32,26 @@ class TranscribeScreen extends ConsumerStatefulWidget {
 
 class _TranscribeScreenState extends ConsumerState<TranscribeScreen> {
   ArtifactStatus? _statusFilter;
+
+  void _openStudio({Artifact? artifact, LoreEntry? loreEntry}) {
+    final draftFuture = (artifact == null && loreEntry == null)
+        ? ref.read(vaultLocalServiceProvider).loadLocalDraft()
+        : null;
+    Navigator.of(context).push(
+      buildCodexReadingRoute(
+        metadata: CodexReadingPortalMetadata.studio(
+          artifact: artifact,
+          loreEntry: loreEntry,
+        ),
+        onPreload: draftFuture != null ? () => draftFuture : null,
+        builder: (_) => StudioWizardScreen(
+          initialArtifact: artifact,
+          initialLoreEntry: loreEntry,
+          preloadedDraftFuture: draftFuture,
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -73,7 +100,7 @@ class _TranscribeScreenState extends ConsumerState<TranscribeScreen> {
                       Icon(Icons.edit_note, size: 36, color: p.accent),
                       const SizedBox(height: 10),
                       Text(
-                        'Only initiated Scribes of The Clairvoyance may transcribe artifact memories.',
+                        'Only initiated Level 2+ Seekers, The Seer, and The Sage may transcribe artifact memories.',
                         textAlign: TextAlign.center,
                         style: CodexTypography.body(p.textMuted),
                       ),
@@ -85,6 +112,82 @@ class _TranscribeScreenState extends ConsumerState<TranscribeScreen> {
                             const AuthScreen(initialSignUp: true),
                           ),
                         ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const Spacer(),
+          ],
+        ),
+      );
+    }
+
+    if (!user.canCreateLogs) {
+      final progress =
+          (user.truthPoints / CodexTruthPoints.level2Threshold).clamp(0.0, 1.0);
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 18, 16, 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'CLAIRVOYANCE STUDIO',
+              style: CodexTypography.screenTitle(p.textPrimary)
+                  .copyWith(letterSpacing: 1.5),
+            ),
+            Text(
+              '${user.rankTitle} · Level ${user.hierarchyLevel}',
+              style: CodexTypography.metadata(p.textMuted),
+            ),
+            const Spacer(),
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 460),
+                child: CodexSectionCard(
+                  padding: const EdgeInsets.all(22),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Icon(Icons.lock_outline, size: 34, color: p.accent),
+                      const SizedBox(height: 10),
+                      Text(
+                        'INITIATION REQUIRED · LEVEL 2',
+                        textAlign: TextAlign.center,
+                        style: CodexTypography.artifactId(p.accent),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Only Level 2 Seekers (${CodexTruthPoints.level2Threshold}+ Truth Points) may transcribe new logs. Explore the Archive first to prove your insight.',
+                        textAlign: TextAlign.center,
+                        style: CodexTypography.body(p.textPrimary),
+                      ),
+                      const SizedBox(height: 14),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: LinearProgressIndicator(
+                          value: progress,
+                          minHeight: 7,
+                          backgroundColor: p.pillSurface,
+                          color: p.accent,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '✦ ${user.truthPoints} / ${CodexTruthPoints.level2Threshold} Truth Points (${user.truthPointsToLevel2} TP to Level 2)',
+                        textAlign: TextAlign.center,
+                        style: CodexTypography.metadata(p.textMuted),
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        'How to earn Truth Points:\n'
+                        '• Open a new log: +${CodexTruthPoints.storyOpen} TP\n'
+                        '• Read a log until the end: +${CodexTruthPoints.storyComplete} TP\n'
+                        '• Vote on an artifact: +${CodexTruthPoints.voteArtifact} TP\n'
+                        '• Create a new log (Level 2+): +${CodexTruthPoints.logCreate} TP',
+                        style: CodexTypography.metadata(p.textMuted),
                       ),
                     ],
                   ),
@@ -123,9 +226,7 @@ class _TranscribeScreenState extends ConsumerState<TranscribeScreen> {
               CodexIconPillButton(
                 label: '＋ New',
                 active: true,
-                onTap: () =>
-                    Navigator.of(context)
-                        .push(buildCodexSlideRoute(const StudioWizardScreen())),
+                onTap: () => _openStudio(),
               ),
             ],
           ),
@@ -256,13 +357,7 @@ class _TranscribeScreenState extends ConsumerState<TranscribeScreen> {
                                   label: lore.status == ArtifactStatus.approved
                                       ? 'Edit'
                                       : 'Edit',
-                                  onTap: () => Navigator.of(ctx).push(
-                                    buildCodexSlideRoute(
-                                      StudioWizardScreen(
-                                        initialLoreEntry: lore,
-                                      ),
-                                    ),
-                                  ),
+                                  onTap: () => _openStudio(loreEntry: lore),
                                 ),
                               ),
                             ],
@@ -332,11 +427,7 @@ class _TranscribeScreenState extends ConsumerState<TranscribeScreen> {
                               alignment: Alignment.centerRight,
                               child: CodexIconPillButton(
                                 label: 'Edit',
-                                onTap: () => Navigator.of(ctx).push(
-                                  buildCodexSlideRoute(
-                                    StudioWizardScreen(initialArtifact: item),
-                                  ),
-                                ),
+                                onTap: () => _openStudio(artifact: item),
                               ),
                             ),
                           ],
@@ -367,11 +458,13 @@ class StudioWizardScreen extends ConsumerStatefulWidget {
     this.initialArtifact,
     this.initialLoreEntry,
     this.initialDivision,
+    this.preloadedDraftFuture,
   });
 
   final Artifact? initialArtifact;
   final LoreEntry? initialLoreEntry;
   final ArchiveDivision? initialDivision;
+  final Future<Map<String, dynamic>?>? preloadedDraftFuture;
 
   @override
   ConsumerState<StudioWizardScreen> createState() => _StudioWizardScreenState();
@@ -389,9 +482,19 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
   AnomalyClass? _anomalyClass;
   String? _loreClassification;
   String? _stagedBase64;
+  Uint8List? _rawIllustrationBytes;
   late List<ArtifactSection> _sectionOrder;
+  late CodexBackdropStyle _backdropStyle;
   String? _validationError;
   bool _submitting = false;
+  bool _draftLoadScheduled = false;
+  Animation<double>? _routeAnim;
+  List<String>? _lastEraBase;
+  List<Artifact>? _lastEraArts;
+  List<String> _cachedEraSuggestions = const [];
+
+  bool get _isEditingExisting =>
+      widget.initialArtifact != null || widget.initialLoreEntry != null;
 
   bool get _isPublishedRevision =>
       (widget.initialArtifact?.status == ArtifactStatus.approved) ||
@@ -428,6 +531,10 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
     _sectionOrder = List.of(
       initArt?.sectionOrder ?? kDefaultArtifactSectionOrder,
     );
+    _backdropStyle =
+        initLore?.backdropStyle ??
+        initArt?.backdropStyle ??
+        const CodexBackdropStyle();
     _attributeCtrls = _buildAttributeCtrls(
       _division,
       initLore?.attributes ?? const {},
@@ -437,7 +544,41 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
     _memorandumCtrls = [
       for (final memo in seedMemos) TextEditingController(text: memo),
     ];
-    if (initArt == null && initLore == null) _restoreLocalDraft();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (widget.initialArtifact != null ||
+        widget.initialLoreEntry != null ||
+        _draftLoadScheduled) {
+      return;
+    }
+    if (widget.preloadedDraftFuture != null) {
+      _draftLoadScheduled = true;
+      _restoreLocalDraft();
+      return;
+    }
+    final anim = ModalRoute.of(context)?.animation;
+    if (anim != _routeAnim) {
+      _routeAnim?.removeStatusListener(_onRouteStatus);
+      _routeAnim = anim;
+      if (anim == null || anim.isCompleted) {
+        _draftLoadScheduled = true;
+        _restoreLocalDraft();
+      } else {
+        anim.addStatusListener(_onRouteStatus);
+      }
+    }
+  }
+
+  void _onRouteStatus(AnimationStatus status) {
+    if (status == AnimationStatus.completed &&
+        !_draftLoadScheduled &&
+        mounted) {
+      _draftLoadScheduled = true;
+      _restoreLocalDraft();
+    }
   }
 
   void _addMemorandum() {
@@ -478,7 +619,9 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
   }
 
   Future<void> _restoreLocalDraft() async {
-    final draft = await ref.read(vaultLocalServiceProvider).loadLocalDraft();
+    final draft =
+        await (widget.preloadedDraftFuture ??
+            ref.read(vaultLocalServiceProvider).loadLocalDraft());
     if (draft == null || !mounted) return;
     setState(() {
       _titleCtrl.text = (draft['title'] as String?) ?? '';
@@ -496,6 +639,12 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
       if (rawOrder is List) {
         _sectionOrder = List.of(ArtifactSection.normalizeOrder(rawOrder));
       }
+      final draftBackdrop = CodexBackdropStyle.tryFromMap(
+        draft['backdropStyle'],
+      );
+      if (draftBackdrop != null) {
+        _backdropStyle = draftBackdrop;
+      }
       final rawMemos = Artifact.parseMemorandums(draft['memorandums']);
       if (rawMemos.isNotEmpty) {
         for (final c in _memorandumCtrls) {
@@ -510,6 +659,7 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
 
   @override
   void dispose() {
+    _routeAnim?.removeStatusListener(_onRouteStatus);
     _titleCtrl.dispose();
     _eraCtrl.dispose();
     _descriptionCtrl.dispose();
@@ -561,13 +711,35 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
     final picker = ImagePicker();
     final picked = await picker.pickImage(
       source: ImageSource.gallery,
-      maxWidth: 960,
-      maxHeight: 640,
-      imageQuality: 72,
+      maxWidth: 2048,
+      maxHeight: 2048,
     );
     if (picked == null) return;
-    final bytes = await picked.readAsBytes();
-    setState(() => _stagedBase64 = base64Encode(bytes));
+    final rawBytes = await picked.readAsBytes();
+    if (!mounted) return;
+    final prepared = await showRelicCropDialog(context, rawBytes: rawBytes);
+    if (prepared == null || !mounted) return;
+    setState(() {
+      _rawIllustrationBytes = rawBytes;
+      _stagedBase64 = base64Encode(prepared.bytes);
+      _validationError = null;
+    });
+  }
+
+  Future<void> _cropCurrentIllustration() async {
+    final staged = _stagedBase64;
+    Uint8List? src = _rawIllustrationBytes;
+    if (src == null && staged != null && staged.isNotEmpty) {
+      try {
+        src = base64Decode(staged);
+      } catch (_) {
+        src = null;
+      }
+    }
+    if (src == null) return;
+    final prepared = await showRelicCropDialog(context, rawBytes: src);
+    if (prepared == null || !mounted) return;
+    setState(() => _stagedBase64 = base64Encode(prepared.bytes));
   }
 
   Future<void> _saveDraft() async {
@@ -575,12 +747,13 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
       'title': _titleCtrl.text.trim(),
       'description': _descriptionCtrl.text.trim(),
       'recovery': _recoveryCtrl.text.trim(),
-      'chapter': _chapterCtrl.text.trim(),
+      'chapter': _chapterCtrl.text,
       'anomalyClass': _anomalyClass?.label,
       'era': _eraCtrl.text.trim(),
       'stagedBase64': _stagedBase64,
       'sectionOrder': _sectionOrder.map((s) => s.key).toList(),
       'memorandums': _collectedMemorandums(),
+      if (_backdropStyle.isCustomized) 'backdropStyle': _backdropStyle.toMap(),
     });
     if (mounted) showCodexToast(context, 'Draft saved on this device');
   }
@@ -589,10 +762,19 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
     if (!_validateForm()) return;
     final user = ref.read(currentUserProvider).valueOrNull;
     if (user == null) return;
+    if (!_isEditingExisting && !user.canCreateLogs) {
+      setState(
+        () => _validationError =
+            'Reach Level 2 (${CodexTruthPoints.level2Threshold} Truth Points) before creating new logs.',
+      );
+      return;
+    }
 
     setState(() => _submitting = true);
     try {
       final fs = ref.read(firestoreServiceProvider);
+      final isNewCreation = !_isEditingExisting;
+      String? createdDocId;
       final memos = _collectedMemorandums();
       if (_division == ArchiveDivision.artifacts) {
         final baseArt = widget.initialArtifact;
@@ -606,11 +788,12 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
           discovererPerspective: 'First-hand Discoverer Account',
           adventurerRecoveryNote: _recoveryCtrl.text.trim(),
           clairvoyanceName: baseArt?.clairvoyanceName ?? user.displayName,
-          chapterContent: _chapterCtrl.text.trim(),
+          chapterContent: _chapterCtrl.text,
           imageUrls: baseArt?.imageUrls ?? const [],
           stagedImageBase64: _stagedBase64,
           sectionOrder: List.unmodifiable(_sectionOrder),
           memorandums: memos,
+          backdropStyle: _backdropStyle.isCustomized ? _backdropStyle : null,
           authorId: baseArt?.authorId ?? user.uid,
           status: baseArt?.status ?? ArtifactStatus.pending,
           visibility: baseArt?.visibility ?? ArtifactVisibility.public,
@@ -624,8 +807,12 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
         if (_isPublishedRevision) {
           await fs.submitPublishedArtifactRevision(artifact);
         } else {
-          await fs.saveSubmission(artifact.copyWith(status: ArtifactStatus.pending));
-          await ref.read(vaultLocalServiceProvider).clearLocalDraft();
+          createdDocId = await fs.saveSubmission(
+            artifact.copyWith(status: ArtifactStatus.pending),
+          );
+          try {
+            await ref.read(vaultLocalServiceProvider).clearLocalDraft();
+          } catch (_) {}
         }
       } else {
         final baseLore = widget.initialLoreEntry;
@@ -643,9 +830,10 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
           classification: _loreClassification!.trim(),
           originOrDomain: _eraCtrl.text.trim(),
           summary: _descriptionCtrl.text.trim(),
-          dossierContent: _chapterCtrl.text.trim(),
+          dossierContent: _chapterCtrl.text,
           attributes: attrs,
           memorandums: memos,
+          backdropStyle: _backdropStyle.isCustomized ? _backdropStyle : null,
           authorId: baseLore?.authorId ?? user.uid,
           status: baseLore?.status ?? ArtifactStatus.pending,
           isOfficialCanon: baseLore?.isOfficialCanon ?? false,
@@ -654,7 +842,7 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
         if (_isPublishedRevision) {
           await fs.submitPublishedLoreRevision(entry);
         } else {
-          await fs.saveLoreSubmission(
+          createdDocId = await fs.saveLoreSubmission(
             entry.copyWith(
               status: ArtifactStatus.pending,
               isOfficialCanon: false,
@@ -663,11 +851,29 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
         }
       }
 
+      var awardedTp = 0;
+      if (isNewCreation &&
+          createdDocId != null &&
+          ref.read(firebaseReadyProvider)) {
+        try {
+          awardedTp = await fs.awardTruthPointsOnce(
+            userId: user.uid,
+            claimKey: CodexTruthPoints.createLogClaim(
+              _division.name,
+              createdDocId,
+            ),
+            points: CodexTruthPoints.logCreate,
+          );
+        } catch (_) {}
+      }
+
       if (!mounted) return;
       showCodexToast(
         context,
         _isPublishedRevision
             ? 'Revision submitted for Council review'
+            : awardedTp > 0
+            ? 'Submitted for review · +$awardedTp Truth Points'
             : 'Submitted for review',
       );
       Navigator.of(context).pop();
@@ -700,6 +906,9 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
         ref.watch(loreConfigProvider).valueOrNull?.historicalOrigins ??
         const ['Ancient Egypt', 'Rome', 'Athens', 'Multiverse'];
     final arts = ref.watch(approvedArtifactsProvider).valueOrNull ?? const [];
+    if (identical(base, _lastEraBase) && identical(arts, _lastEraArts)) {
+      return _cachedEraSuggestions;
+    }
     final seen = <String>{};
     final result = <String>[];
 
@@ -715,6 +924,9 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
     for (final art in arts) {
       addOrigin(art.historicalOrigin);
     }
+    _lastEraBase = base;
+    _lastEraArts = arts;
+    _cachedEraSuggestions = result;
     return result;
   }
 
@@ -743,7 +955,11 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
         ArtifactSection.illustration => _IllustrationSectionBody(
           stagedBase64: _stagedBase64,
           onAttach: _pickIllustration,
-          onRemove: () => setState(() => _stagedBase64 = null),
+          onCrop: _cropCurrentIllustration,
+          onRemove: () => setState(() {
+            _stagedBase64 = null;
+            _rawIllustrationBytes = null;
+          }),
         ),
       };
 
@@ -824,10 +1040,9 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
                         anomalyClass: _anomalyClass,
                         eraSuggestions: eraSuggestions,
                         onSelectClass: (c) => setState(() => _anomalyClass = c),
-                        onSelectEraSuggestion: (era) => setState(() {
+                        onSelectEraSuggestion: (era) {
                           _eraCtrl.text = era;
-                        }),
-                        onEraChanged: () => setState(() {}),
+                        },
                       ),
                       const SizedBox(height: 14),
                       Row(
@@ -880,6 +1095,7 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
                       const SizedBox(height: 12),
                       CodexSectionCard(
                         padding: const EdgeInsets.all(16),
+                        showGlow: false,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
@@ -903,6 +1119,7 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
                       const SizedBox(height: 12),
                       CodexSectionCard(
                         padding: const EdgeInsets.all(16),
+                        showGlow: false,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
@@ -919,6 +1136,12 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
                         ),
                       ),
                     ],
+                    const SizedBox(height: 14),
+                    BackdropCustomizerSection(
+                      style: _backdropStyle,
+                      titleListenable: _titleCtrl,
+                      onChanged: (next) => _backdropStyle = next,
+                    ),
                     const SizedBox(height: 14),
                     MemorandumEditorSection(
                       controllers: _memorandumCtrls,
@@ -984,7 +1207,6 @@ class _IdentityCard extends StatelessWidget {
     required this.eraSuggestions,
     required this.onSelectClass,
     required this.onSelectEraSuggestion,
-    required this.onEraChanged,
   });
 
   final TextEditingController titleCtrl;
@@ -993,73 +1215,80 @@ class _IdentityCard extends StatelessWidget {
   final List<String> eraSuggestions;
   final ValueChanged<AnomalyClass> onSelectClass;
   final ValueChanged<String> onSelectEraSuggestion;
-  final VoidCallback onEraChanged;
 
   @override
   Widget build(BuildContext context) {
     final p = context.codex;
-    final currentEra = eraCtrl.text.trim().toLowerCase();
 
-    return CodexSectionCard(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text('Artifact title', style: CodexTypography.chip(p.textMuted)),
-          const SizedBox(height: 6),
-          TextField(
-            controller: titleCtrl,
-            style: CodexTypography.body(p.textPrimary),
-            decoration: const InputDecoration(
-              hintText: 'e.g. The Silent Astrolabe',
+    return RepaintBoundary(
+      child: CodexSectionCard(
+        padding: const EdgeInsets.all(16),
+        showGlow: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Artifact title', style: CodexTypography.chip(p.textMuted)),
+            const SizedBox(height: 6),
+            TextField(
+              controller: titleCtrl,
+              style: CodexTypography.body(p.textPrimary),
+              decoration: const InputDecoration(
+                hintText: 'e.g. The Silent Astrolabe',
+              ),
             ),
-          ),
-          const SizedBox(height: 14),
-          Text('Anomaly class', style: CodexTypography.chip(p.textMuted)),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final c in AnomalyClass.values)
-                CodexChip(
-                  label: c.label,
-                  selected: anomalyClass == c,
-                  dotColor: c.color,
-                  onTap: () => onSelectClass(c),
-                ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Text(
-            'Era / Origin (anywhere)',
-            style: CodexTypography.chip(p.textMuted),
-          ),
-          const SizedBox(height: 6),
-          TextField(
-            controller: eraCtrl,
-            onChanged: (_) => onEraChanged(),
-            style: CodexTypography.body(p.textPrimary),
-            decoration: const InputDecoration(
-              hintText: 'Enter any era, year, or place (e.g. 1920s London, Outer Rim)...',
-            ),
-          ),
-          if (eraSuggestions.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Text('Anomaly class', style: CodexTypography.chip(p.textMuted)),
             const SizedBox(height: 8),
             Wrap(
               spacing: 6,
               runSpacing: 6,
               children: [
-                for (final era in eraSuggestions)
+                for (final c in AnomalyClass.values)
                   CodexChip(
-                    label: era,
-                    selected: currentEra == era.toLowerCase(),
-                    onTap: () => onSelectEraSuggestion(era),
+                    label: c.label,
+                    selected: anomalyClass == c,
+                    dotColor: c.color,
+                    onTap: () => onSelectClass(c),
                   ),
               ],
             ),
+            const SizedBox(height: 14),
+            Text(
+              'Era / Origin (anywhere)',
+              style: CodexTypography.chip(p.textMuted),
+            ),
+            const SizedBox(height: 6),
+            TextField(
+              controller: eraCtrl,
+              style: CodexTypography.body(p.textPrimary),
+              decoration: const InputDecoration(
+                hintText:
+                    'Enter any era, year, or place (e.g. 1920s London, Outer Rim)...',
+              ),
+            ),
+            if (eraSuggestions.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: eraCtrl,
+                builder: (_, val, _) {
+                  final currentEra = val.text.trim().toLowerCase();
+                  return Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final era in eraSuggestions)
+                        CodexChip(
+                          label: era,
+                          selected: currentEra == era.toLowerCase(),
+                          onTap: () => onSelectEraSuggestion(era),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -1086,11 +1315,13 @@ class _ReorderableSectionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.codex;
-    return Padding(
-      padding: EdgeInsets.only(bottom: index < total - 1 ? 12 : 0),
-      child: CodexSectionCard(
-        padding: const EdgeInsets.all(16),
-        child: Column(
+    return RepaintBoundary(
+      child: Padding(
+        padding: EdgeInsets.only(bottom: index < total - 1 ? 12 : 0),
+        child: CodexSectionCard(
+          padding: const EdgeInsets.all(16),
+          showGlow: false,
+          child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
@@ -1138,6 +1369,7 @@ class _ReorderableSectionCard extends StatelessWidget {
           ],
         ),
       ),
+    ),
     );
   }
 }
@@ -1146,49 +1378,87 @@ class _IllustrationSectionBody extends StatelessWidget {
   const _IllustrationSectionBody({
     required this.stagedBase64,
     required this.onAttach,
+    required this.onCrop,
     required this.onRemove,
   });
 
   final String? stagedBase64;
   final VoidCallback onAttach;
+  final VoidCallback onCrop;
   final VoidCallback onRemove;
 
   @override
   Widget build(BuildContext context) {
     final p = context.codex;
+    final hasImage = stagedBase64 != null && stagedBase64!.isNotEmpty;
+    Uint8List? bytes;
+    if (hasImage) {
+      try {
+        bytes = base64Decode(stagedBase64!);
+      } catch (_) {
+        bytes = null;
+      }
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (stagedBase64 != null && stagedBase64!.isNotEmpty)
-          ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: Container(
-              height: 150,
-              decoration: BoxDecoration(
-                border: Border.all(color: p.accent),
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Image.memory(
-                base64Decode(stagedBase64!),
-                height: 150,
-                width: double.infinity,
-                fit: BoxFit.cover,
-              ),
+        if (bytes != null) ...[
+          CodexIllustrationFrame(
+            maxHeight: 300,
+            child: Image.memory(
+              bytes,
+              fit: BoxFit.contain,
+              errorBuilder: (_, _, _) => const CorruptedVisionFallback(),
             ),
-          )
-        else
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Stored size: ${CodexImageProcessor.formatByteSize(bytes.lengthInBytes)} '
+            '· Cap ${CodexImageProcessor.formatByteSize(CodexImageProcessor.maxStoredBytes)}',
+            style: CodexTypography.metadata(p.textMuted),
+          ),
+        ] else
           const CorruptedVisionFallback(),
         const SizedBox(height: 10),
-        CodexButton(
-          label: stagedBase64 != null
-              ? 'Remove illustration'
-              : 'Attach illustration',
-          filled: false,
-          onTap: stagedBase64 != null ? onRemove : onAttach,
-        ),
+        if (bytes != null)
+          Row(
+            children: [
+              Expanded(
+                child: CodexButton(
+                  label: 'Crop',
+                  filled: false,
+                  onTap: onCrop,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: CodexButton(
+                  label: 'Replace',
+                  filled: false,
+                  onTap: onAttach,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: CodexButton(
+                  label: 'Remove',
+                  filled: false,
+                  dangerOutline: true,
+                  onTap: onRemove,
+                ),
+              ),
+            ],
+          )
+        else
+          CodexButton(
+            label: 'Attach & crop illustration',
+            filled: false,
+            onTap: onAttach,
+          ),
         const SizedBox(height: 8),
         Text(
-          'Without an illustration, readers see the redacted fallback card.',
+          'Images are cropped & resized up to 1024px (≤360 KB). Without an illustration, readers see the redacted fallback card.',
           style: CodexTypography.metadata(p.textMuted),
         ),
       ],
@@ -1216,9 +1486,11 @@ class _LoreIdentityCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = context.codex;
-    return CodexSectionCard(
-      padding: const EdgeInsets.all(16),
-      child: Column(
+    return RepaintBoundary(
+      child: CodexSectionCard(
+        padding: const EdgeInsets.all(16),
+        showGlow: false,
+        child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text('${division.label} title', style: CodexTypography.chip(p.textMuted)),
@@ -1268,6 +1540,7 @@ class _LoreIdentityCard extends StatelessWidget {
           ],
         ],
       ),
+    ),
     );
   }
 }

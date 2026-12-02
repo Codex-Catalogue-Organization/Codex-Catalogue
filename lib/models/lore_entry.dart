@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 import '../core/theme/codex_tokens.dart';
 import 'artifact.dart';
+import 'codex_backdrop_style.dart';
 
 enum ArchiveDivision {
   artifacts(
@@ -131,6 +132,7 @@ class LoreEntry {
     required this.dossierContent,
     this.attributes = const {},
     this.memorandums = const [],
+    this.backdropStyle,
     this.hasPendingRevision = false,
     this.pendingRevision,
     this.authorId,
@@ -151,6 +153,7 @@ class LoreEntry {
   final String dossierContent;
   final Map<String, String> attributes;
   final List<String> memorandums;
+  final CodexBackdropStyle? backdropStyle;
   final bool hasPendingRevision;
   final Map<String, dynamic>? pendingRevision;
   final String? authorId;
@@ -217,6 +220,8 @@ class LoreEntry {
     String? dossierContent,
     Map<String, String>? attributes,
     List<String>? memorandums,
+    CodexBackdropStyle? backdropStyle,
+    bool clearBackdropStyle = false,
     bool? hasPendingRevision,
     Map<String, dynamic>? pendingRevision,
     bool clearPendingRevision = false,
@@ -237,6 +242,9 @@ class LoreEntry {
     dossierContent: dossierContent ?? this.dossierContent,
     attributes: attributes ?? this.attributes,
     memorandums: memorandums ?? this.memorandums,
+    backdropStyle: clearBackdropStyle
+        ? null
+        : (backdropStyle ?? this.backdropStyle),
     hasPendingRevision: hasPendingRevision ?? this.hasPendingRevision,
     pendingRevision: clearPendingRevision
         ? null
@@ -258,6 +266,7 @@ class LoreEntry {
     'dossierContent': dossierContent,
     'attributes': attributes,
     'memorandums': memorandums,
+    'backdropStyle': backdropStyle?.toMap(),
     'hasPendingRevision': hasPendingRevision,
     if (pendingRevision != null) 'pendingRevision': pendingRevision,
     if (authorId != null) 'authorId': authorId,
@@ -280,6 +289,7 @@ class LoreEntry {
     'dossierContent': dossierContent,
     'attributes': attributes,
     'memorandums': memorandums,
+    'backdropStyle': backdropStyle?.toMap(),
   };
 
   LoreEntry withPendingRevision() {
@@ -289,6 +299,10 @@ class LoreEntry {
     final parsedAttrs = rawAttrs is Map
         ? rawAttrs.map((k, v) => MapEntry(k.toString(), v.toString()))
         : attributes;
+    final hasBackdropKey = rev.containsKey('backdropStyle');
+    final revBackdrop = hasBackdropKey
+        ? CodexBackdropStyle.tryFromMap(rev['backdropStyle'])
+        : backdropStyle;
     return copyWith(
       title: (rev['title'] as String?) ?? title,
       classification: (rev['classification'] as String?) ?? classification,
@@ -299,6 +313,8 @@ class LoreEntry {
       memorandums: rev.containsKey('memorandums')
           ? Artifact.parseMemorandums(rev['memorandums'])
           : memorandums,
+      backdropStyle: revBackdrop,
+      clearBackdropStyle: hasBackdropKey && rev['backdropStyle'] == null,
     );
   }
 
@@ -334,6 +350,7 @@ class LoreEntry {
       dossierContent: (map['dossierContent'] as String?) ?? '',
       attributes: parsedAttrs,
       memorandums: Artifact.parseMemorandums(map['memorandums']),
+      backdropStyle: CodexBackdropStyle.tryFromMap(map['backdropStyle']),
       hasPendingRevision: (map['hasPendingRevision'] as bool?) ?? false,
       pendingRevision: Artifact.parseRevisionMap(map['pendingRevision']),
       authorId: map['authorId'] as String?,
