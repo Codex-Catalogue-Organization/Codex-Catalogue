@@ -246,5 +246,33 @@ void main() {
       expect(legacyDecoded.description, '');
       expect(legacyDecoded.sectionOrder, kDefaultArtifactSectionOrder);
     });
+
+    test('splitParagraphsWithSpacing preserves exact count of blank lines between text', () {
+      const sample = 'Line 1\nLine 2\n\nOne blank\n\n\nTwo blanks\n  \n\n\n\nFour blanks';
+      final blocks = CodexMarkup.splitParagraphsWithSpacing(sample);
+
+      expect(blocks, hasLength(4));
+      expect(blocks[0].text, 'Line 1\nLine 2');
+      expect(blocks[0].blankLinesAfter, 1);
+      expect(blocks[1].text, 'One blank');
+      expect(blocks[1].blankLinesAfter, 2);
+      expect(blocks[2].text, 'Two blanks');
+      expect(blocks[2].blankLinesAfter, 4);
+      expect(blocks[3].text, 'Four blanks');
+      expect(blocks[3].blankLinesAfter, 0);
+    });
+
+    test('splitParagraphLayout preserves leading/trailing blank lines and horizontal space indentation', () {
+      const indented = '\n\n          [fx=whisper,bold]help[/fx]\n    second     gap\n';
+      final layout = CodexMarkup.splitParagraphLayout(indented);
+
+      expect(layout.leadingBlankLines, 2);
+      expect(layout.trailingBlankLines, 1);
+      expect(layout.blocks, hasLength(1));
+      expect(
+        layout.blocks.single.text,
+        '          [fx=whisper,bold]help[/fx]\n    second     gap',
+      );
+    });
   });
 }

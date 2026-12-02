@@ -1,10 +1,14 @@
 import 'dart:convert';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+import 'package:codex_catalouge/core/media/codex_image_processor.dart';
 import 'package:codex_catalouge/core/theme/codex_tokens.dart';
 import 'package:codex_catalouge/models/artifact.dart';
 import 'package:codex_catalouge/services/github_image_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() {
   group('Artifact 4-digit numbering & auto-flagging', () {
@@ -183,6 +187,150 @@ void main() {
           'https://raw.githubusercontent.com/codex-org/codex-assets/main/relics/artifact_0612_',
         ),
       );
+    });
+
+    test('saveGlobalConfig shares config remotely and loadConfig prefers remote over empty local', () async {
+      Map<String, dynamic>? storedRemote;
+      final service = GithubImageService(
+        remoteReader: () async => storedRemote,
+        remoteWriter: (data) async => storedRemote = data,
+      );
+
+      expect(service.hasRemoteBackend, isTrue);
+
+      await service.saveGlobalConfig(
+        const GithubConfig(
+          owner: '  codex-guild ',
+          repo: ' relic-vault ',
+          branch: '',
+          pat: ' github_pat_global ',
+        ),
+      );
+
+      expect(storedRemote, {
+        'owner': 'codex-guild',
+        'repo': 'relic-vault',
+        'branch': 'main',
+        'pat': 'github_pat_global',
+      });
+
+      final loaded = await service.loadConfig();
+      expect(loaded.owner, 'codex-guild');
+      expect(loaded.repo, 'relic-vault');
+      expect(loaded.branch, 'main');
+      expect(loaded.pat, 'github_pat_global');
+      expect(loaded.isConfigured, isTrue);
+    });
+
+    test('loadConfig falls back gracefully when remote throws', () async {
+      final service = GithubImageService(
+        remoteReader: () async => throw StateError('network down'),
+        remoteWriter: (_) async {},
+      );
+
+      final loaded = await service.loadConfig();
+      expect(loaded.isConfigured, isFalse);
+      expect(loaded.branch, 'main');
+    });
+
+    test('detects PNG extension and rejects oversized uploads', () async {
+      late Uri capturedUri;
+      final mockClient = MockClient((req) async {
+        capturedUri = req.url;
+        return http.Response('{"content":{"sha":"png1"}}', 201);
+      });
+      final service = GithubImageService(client: mockClient);
+
+      final url = await service.commitRelicImage(
+        artifactNumber: 77,
+        base64Image: base64Encode([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A]),
+        overrideConfig: const GithubConfig(
+          owner: 'codex-org',
+          repo: 'codex-assets',
+          pat: 'ghp_test',
+        ),
+      );
+      expect(capturedUri.toString(), endsWith('.png'));
+      expect(url, endsWith('.png'));
+
+      final oversized = Uint8List(CodexImageProcessor.hardCeilingBytes + 10);
+      await expectLater(
+        () => service.commitRelicImage(
+          artifactNumber: 78,
+          base64Image: base64Encode(oversized),
+          overrideConfig: const GithubConfig(
+            owner: 'codex-org',
+            repo: 'codex-assets',
+            pat: 'ghp_test',
+          ),
+        ),
+        throwsStateError,
+      );
+    });
+  });
+
+  group('CodexImageProcessor', () {
+    test('computeCropRect, computeScaledSize, and detectExtension', () {
+      expect(
+        CodexImageProcessor.computeCropRect(
+          const Size(1200, 800),
+          const Rect.fromLTWH(0.25, 0.25, 0.5, 0.5),
+        ),
+        const Rect.fromLTWH(300, 200, 600, 400),
+      );
+      expect(
+        CodexImageProcessor.computeScaledSize(const Size(2048, 1024), 1024),
+        const Size(1024, 512),
+      );
+      expect(
+        CodexImageProcessor.detectExtension(
+          Uint8List.fromList([0x89, 0x50, 0x4E, 0x47]),
+        ),
+        'png',
+      );
+      expect(
+        CodexImageProcessor.detectExtension(
+          Uint8List.fromList([
+            0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50,
+          ]),
+        ),
+        'webp',
+      );
+      expect(
+        CodexImageProcessor.detectExtension(Uint8List.fromList([0xFF, 0xD8])),
+        'jpg',
+      );
+    });
+
+    testWidgets('crops and downscales generated PNG within storage budget', (
+      tester,
+    ) async {
+      await tester.runAsync(() async {
+        final rec = ui.PictureRecorder();
+        final canvas = Canvas(rec);
+        canvas.drawRect(
+          const Rect.fromLTWH(0, 0, 1200, 800),
+          Paint()..color = const Color(0xFF223344),
+        );
+        final pic = rec.endRecording();
+        final img = await pic.toImage(1200, 800);
+        final rawData = await img.toByteData(format: ui.ImageByteFormat.png);
+        pic.dispose();
+        img.dispose();
+
+        final rawBytes = rawData!.buffer.asUint8List();
+        final prepared = await CodexImageProcessor.prepareForStorage(
+          rawBytes,
+          normalizedCropRect: const Rect.fromLTWH(0.25, 0.0, 0.5, 0.5),
+        );
+        expect(prepared.width, 600);
+        expect(prepared.height, 400);
+        expect(prepared.extension, 'png');
+        expect(
+          prepared.byteLength,
+          lessThanOrEqualTo(CodexImageProcessor.maxStoredBytes),
+        );
+      });
     });
   });
 }

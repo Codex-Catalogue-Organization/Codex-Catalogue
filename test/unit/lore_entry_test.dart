@@ -182,34 +182,89 @@ void main() {
     );
   });
 
-  group('AppUser dynamic level and rankTitle', () {
-    test('progresses reader level and title dynamically with truthPoints', () {
-      AppUser userAt(int tp, {UserRole role = UserRole.reader}) => AppUser(
+  group('AppUser dynamic level, cap, and Super Admin masking', () {
+    test('natural TP progression caps readers at Level 3 with 4+2 branches and unlocks 4 & 5', () {
+      AppUser userAt(
+        int tp, {
+        UserRole role = UserRole.reader,
+        int? assignedLevel,
+        String? vanguardBranch,
+        String? authorBranch,
+      }) => AppUser(
         uid: 'u1',
         displayName: 'Seeker',
         email: 's@codex.org',
         role: role,
         truthPoints: tp,
+        assignedLevel: assignedLevel,
+        vanguardBranch: vanguardBranch,
+        authorBranch: authorBranch,
         createdAt: DateTime(2026),
       );
 
       expect(userAt(0).hierarchyLevel, 1);
       expect(userAt(0).rankTitle, 'The Seeker');
+      expect(userAt(0).availableBranches, isEmpty);
 
-      expect(userAt(25).hierarchyLevel, 2);
-      expect(userAt(25).rankTitle, 'The Initiate');
+      // Level 2 unlocks at 25 TP with 4 lore branches
+      final lv2Default = userAt(25);
+      expect(lv2Default.hierarchyLevel, 2);
+      expect(lv2Default.rankTitle, 'The Adventurer');
+      expect(lv2Default.availableBranches, const [
+        'The Adventurer',
+        'The Enforcer',
+        'The Architect',
+        'The Observer',
+      ]);
+      expect(
+        userAt(40, vanguardBranch: 'The Architect').rankTitle,
+        'The Architect',
+      );
 
-      expect(userAt(100).hierarchyLevel, 3);
-      expect(userAt(100).rankTitle, 'The Chronicler');
+      // Level 3 unlocks at 100 TP (or Author role) with 2 lore branches
+      final lv3Default = userAt(100);
+      expect(lv3Default.hierarchyLevel, 3);
+      expect(lv3Default.rankTitle, 'The Seer');
+      expect(lv3Default.availableBranches, const ['The Seer', 'The Sage']);
+      expect(
+        userAt(100, authorBranch: 'The Sage').rankTitle,
+        'The Sage',
+      );
+      expect(
+        userAt(0, role: UserRole.author, authorBranch: 'The Sage').rankTitle,
+        'The Sage',
+      );
 
-      expect(userAt(250).hierarchyLevel, 4);
-      expect(userAt(250).rankTitle, 'The Archivist');
+      // High TP alone still caps at Level 3.
+      expect(userAt(250).hierarchyLevel, 3);
+      expect(userAt(250).rankTitle, 'The Seer');
+      expect(userAt(500).hierarchyLevel, 3);
+      expect(userAt(500).rankTitle, 'The Seer');
 
-      expect(userAt(500).hierarchyLevel, 5);
-      expect(userAt(500).rankTitle, 'The Ascendant Seeker');
+      // Level 4 (The Inquisitor) & Level 5 (The Overseer) only unlock via role/assignedLevel.
+      expect(userAt(250, assignedLevel: 4).hierarchyLevel, 4);
+      expect(userAt(250, assignedLevel: 4).rankTitle, 'The Inquisitor');
+      expect(userAt(500, assignedLevel: 5).hierarchyLevel, 5);
+      expect(userAt(500, assignedLevel: 5).rankTitle, 'The Overseer');
     });
 
-    test('overrides stale sign-up inUniverseRole when role or level advances', () {
+    test('masks secretive superAdmin title while enforcing Admin/SuperAdmin assignment caps', () {
+      final superAdmin = AppUser.fromMap('u_super', {
+        'displayName': 'Shadow_Zero',
+        'email': 'root@codex.org',
+        'role': 'SUPER_ADMIN',
+        'inUniverseRole': 'The Puppeteer',
+        'truthPoints': 0,
+      });
+
+      expect(superAdmin.role, UserRole.superAdmin);
+      expect(superAdmin.role.secretTitle, 'The Puppeteer');
+      expect(superAdmin.role.isSuperAdmin, isTrue);
+      expect(superAdmin.role.isAdmin, isTrue);
+      expect(superAdmin.hierarchyLevel, 5);
+      expect(superAdmin.rankTitle, 'The Overseer');
+      expect(superAdmin.inUniverseRole, 'The Overseer');
+
       final promotedAdmin = AppUser.fromMap('u_admin', {
         'displayName': 'ThirdTempest',
         'email': 'admin@codex.org',
@@ -220,17 +275,27 @@ void main() {
 
       expect(promotedAdmin.hierarchyLevel, 5);
       expect(promotedAdmin.rankTitle, 'The Overseer');
-      expect(promotedAdmin.inUniverseRole, 'The Overseer');
+      expect(promotedAdmin.canAssignLevel(4), isTrue);
+      expect(promotedAdmin.canAssignLevel(5), isFalse);
+      expect(promotedAdmin.canAssignRole(UserRole.moderator), isTrue);
+      expect(promotedAdmin.canAssignRole(UserRole.admin), isFalse);
+
+      expect(superAdmin.canAssignLevel(4), isTrue);
+      expect(superAdmin.canAssignLevel(5), isTrue);
+      expect(superAdmin.canAssignRole(UserRole.admin), isTrue);
 
       final modLv5 = AppUser.fromMap('u_mod', {
         'displayName': 'Mod_5',
         'email': 'mod@codex.org',
         'role': 'MODERATOR',
         'inUniverseRole': 'The Inquisitor',
+        'assignedLevel': 5,
         'truthPoints': 520,
       });
       expect(modLv5.hierarchyLevel, 5);
-      expect(modLv5.rankTitle, 'The High Inquisitor');
+      expect(modLv5.rankTitle, 'The Overseer');
+      expect(modLv5.canAssignLevel(4), isFalse);
+      expect(superAdmin.canAssignRole(UserRole.superAdmin), isFalse);
     });
   });
 }

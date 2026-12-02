@@ -1,8 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:ui' as ui;
 
+import 'package:codex_catalouge/core/markup/codex_markup_controller.dart';
+import 'package:codex_catalouge/core/media/codex_image_processor.dart';
 import 'package:codex_catalouge/core/startup/codex_preloader.dart';
 import 'package:codex_catalouge/core/theme/codex_theme.dart';
 import 'package:codex_catalouge/core/theme/codex_tokens.dart';
+import 'package:codex_catalouge/models/lore_config.dart';
+import 'package:codex_catalouge/features/about/about_us_screen.dart';
 import 'package:codex_catalouge/features/archive/archive_screen.dart';
 import 'package:codex_catalouge/features/archive/artifacts_archive_page.dart';
 import 'package:codex_catalouge/features/archive/lore_division_page.dart';
@@ -11,27 +17,33 @@ import 'package:codex_catalouge/features/archive/lore_entry_detail_screen.dart';
 import 'package:codex_catalouge/features/auth/auth_screen.dart';
 import 'package:codex_catalouge/features/auth/the_mark_ritual_overlay.dart';
 import 'package:codex_catalouge/features/landing/arcane_backdrop.dart';
-import 'package:codex_catalouge/features/landing/landing_placeholders.dart';
+import 'package:codex_catalouge/features/landing/codex_landing_copy.dart';
 import 'package:codex_catalouge/features/landing/landing_screen.dart';
 import 'package:codex_catalouge/features/reader/reader_screen.dart';
 import 'package:codex_catalouge/features/sanctum/sanctum_screen.dart';
 import 'package:codex_catalouge/features/sanctum/sanctum_settings_screen.dart';
 import 'package:codex_catalouge/features/transcribe/transcribe_screen.dart';
 import 'package:codex_catalouge/features/transcribe/widgets/chapter_composer.dart';
+import 'package:codex_catalouge/features/transcribe/widgets/relic_crop_dialog.dart';
 import 'package:codex_catalouge/main.dart';
 import 'package:codex_catalouge/models/app_user.dart';
 import 'package:codex_catalouge/models/artifact.dart';
+import 'package:codex_catalouge/models/codex_backdrop_style.dart';
 import 'package:codex_catalouge/models/lore_entry.dart';
 import 'package:codex_catalouge/providers/codex_providers.dart';
 import 'package:codex_catalouge/services/auth_service.dart';
 import 'package:codex_catalouge/services/firestore_service.dart';
+import 'package:codex_catalouge/widgets/codex_ambient_shell.dart';
 import 'package:codex_catalouge/widgets/codex_components.dart';
+import 'package:codex_catalouge/widgets/codex_page_transition.dart';
+import 'package:codex_catalouge/widgets/codex_reading_portal.dart';
 import 'package:codex_catalouge/widgets/floating_runes_overlay.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeAuthService implements AuthService {
   _FakeAuthService({this.onSignUp});
@@ -142,13 +154,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('CODEX CATALOGUE'), findsOneWidget);
-    expect(find.text('UNDER THE DIRECTIVE OF THE PUPPETEER'), findsNothing);
+    expect(find.textContaining('Puppeteer'), findsNothing);
     expect(find.text('Join the Organization'), findsOneWidget);
-    expect(find.text(kLandingDescriptionPlaceholder), findsOneWidget);
-    expect(
-      find.text(kPlaceholderFeaturedChapters.first.title),
-      findsOneWidget,
-    );
+    expect(find.text(kCodexBriefDescription), findsOneWidget);
+    expect(find.textContaining('Lorem ipsum'), findsNothing);
+    expect(find.text('FEATURED CHAPTERS'), findsNothing);
 
     final browseLink = find.text('Browse the Grand Archive');
     await tester.ensureVisible(browseLink);
@@ -168,7 +178,7 @@ void main() {
     await tester.tap(find.text('The Ledger That Remembers Debts'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Not Eligible to see the ᛏᚱᚢᛏᚺ'), findsOneWidget);
+    expect(find.text('THOU SHALL NOT SEE BEYOND'), findsOneWidget);
   });
 
   testWidgets('Reader shows redacted fallback, theme toolbar, and flagged gate', (
@@ -246,21 +256,51 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text("Open Puppeteer's Council"), findsNothing);
+    expect(find.text('Open Council Chamber'), findsNothing);
   });
 
   testWidgets(
     'Landing CTA morphs to Join the Cult on hover and tap-loading, and slider paginates',
     (tester) async {
       var signUpCalls = 0;
+      const featuredFromAdmin = <FeaturedChapterEntry>[
+        FeaturedChapterEntry(
+          division: ArchiveDivision.artifacts,
+          entryId: 'art_feat_1',
+          chapterLabel: 'ARTIFACT [0001]',
+          title: 'Chronicle of the Pale Astrolabe',
+          originTag: 'Ancient Egypt',
+          synopsis: 'Recovered bronze dial with shifting constellations.',
+          accentHex: '#A679CF',
+        ),
+        FeaturedChapterEntry(
+          division: ArchiveDivision.entities,
+          entryId: 'ent_feat_1',
+          chapterLabel: 'ENTITIES · ENT-0001',
+          title: 'The Hollow Cartographer',
+          originTag: 'Outer Veil',
+          synopsis: 'Inscribes corridors before surveyors enter them.',
+          accentHex: '#D0604A',
+        ),
+      ];
 
       await tester.pumpWidget(
-        MaterialApp(
-          theme: CodexTheme.build(CodexThemeMode.dark),
-          home: LandingScreen(
-            onEnterArchive: () {},
-            onSignUp: () => signUpCalls++,
-            onSignIn: () {},
+        ProviderScope(
+          overrides: [
+            firebaseReadyProvider.overrideWith((ref) => false),
+            loreConfigProvider.overrideWith(
+              (ref) => Stream.value(
+                const LoreConfig(featuredChapters: featuredFromAdmin),
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: CodexTheme.build(CodexThemeMode.dark),
+            home: LandingScreen(
+              onEnterArchive: () {},
+              onSignUp: () => signUpCalls++,
+              onSignIn: () {},
+            ),
           ),
         ),
       );
@@ -280,7 +320,7 @@ void main() {
 
       // Description starts hidden below the centered hero viewport.
       final descOpacityFinder = find.ancestor(
-        of: find.text(kLandingDescriptionPlaceholder),
+        of: find.text(kCodexBriefDescription),
         matching: find.byType(AnimatedOpacity),
       );
       expect(tester.widget<AnimatedOpacity>(descOpacityFinder).opacity, 0.0);
@@ -318,15 +358,15 @@ void main() {
       await tester.tap(find.text('UNCOVER THE ARCHIVE'));
       await tester.pumpAndSettle();
       expect(tester.widget<AnimatedOpacity>(descOpacityFinder).opacity, 1.0);
-      expect(find.text(kLandingDescriptionPlaceholder), findsOneWidget);
+      expect(find.text(kCodexBriefDescription), findsOneWidget);
 
-      // Slider arrow advances to the second placeholder chapter.
+      // Slider arrow advances to the second Admin-featured chapter.
       final nextArrow = find.byIcon(Icons.chevron_right);
       await tester.ensureVisible(nextArrow);
       await tester.pumpAndSettle();
       await tester.tap(nextArrow);
       await tester.pumpAndSettle();
-      expect(find.text(kPlaceholderFeaturedChapters[1].title), findsOneWidget);
+      expect(find.text('The Hollow Cartographer'), findsOneWidget);
 
       // Scrolling back to top resets the reveal state so it can replay.
       await tester.drag(
@@ -920,7 +960,7 @@ void main() {
       // Guest tapping entry triggers Truth Gate
       await tester.tap(find.text('The Ink-Drinker'));
       await tester.pumpAndSettle();
-      expect(find.text('Not Eligible to see the ᛏᚱᚢᛏᚺ'), findsOneWidget);
+      expect(find.text('THOU SHALL NOT SEE BEYOND'), findsOneWidget);
       await tester.tap(find.text('Back to archive'));
       await tester.pumpAndSettle();
     },
@@ -1710,7 +1750,7 @@ void main() {
       expect(find.text('Vault Saves'), findsOneWidget);
       expect(find.text('Transcriptions'), findsOneWidget);
       expect(find.text('1'), findsOneWidget);
-      expect(find.text("Open Puppeteer's Council"), findsOneWidget);
+      expect(find.text('Open Council Chamber'), findsOneWidget);
       expect(find.text('2 pending'), findsOneWidget);
       expect(
         find.text('2 pending submissions awaiting review'),
@@ -1820,7 +1860,7 @@ void main() {
       await tester.tap(find.text('‹ Council'));
       await tester.pumpAndSettle();
       expect(find.byType(ReaderScreen), findsNothing);
-      expect(find.text("PUPPETEER'S COUNCIL"), findsOneWidget);
+      expect(find.text('THE COUNCIL'), findsOneWidget);
     },
   );
 
@@ -2014,11 +2054,13 @@ void main() {
       await tester.pumpAndSettle();
 
       // Next incremental number skips already-published [0001] -> pre-fills 0002
-      final numberField = tester.widget<TextField>(find.byType(TextField));
+      final numberField = tester.widget<TextField>(find.byType(TextField).last);
       expect(numberField.controller!.text, '0002');
 
       // Typing 0000 without Reserve toggle blocks accidental use
-      await tester.enterText(find.byType(TextField), '0000');
+      await tester.enterText(find.byType(TextField).last, '0000');
+      await tester.ensureVisible(find.text('Approve'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Approve'));
       await tester.pumpAndSettle();
       expect(
@@ -2028,11 +2070,15 @@ void main() {
       expect(fakeFirestore.approvedNumbers, isEmpty);
 
       // Tapping Reserve 0000 (Lore) assigns 0000 and approves cleanly
+      await tester.ensureVisible(find.text('Reserve 0000 (Lore)'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Reserve 0000 (Lore)'));
       await tester.pumpAndSettle();
       expect(find.text('Important Lore [0000] ✓'), findsOneWidget);
       expect(numberField.controller!.text, '0000');
 
+      await tester.ensureVisible(find.text('Approve'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Approve'));
       await tester.pumpAndSettle();
       expect(fakeFirestore.approvedNumbers, [0]);
@@ -2134,7 +2180,7 @@ void main() {
 
       await tester.tap(find.text('Review'));
       await tester.pumpAndSettle();
-      final realmField = tester.widget<TextField>(find.byType(TextField));
+      final realmField = tester.widget<TextField>(find.byType(TextField).last);
       expect(realmField.controller!.text, '0002');
 
       // Reserve 0000 for important Realm lore log and approve as RLM-0000
@@ -2158,8 +2204,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Review'));
       await tester.pumpAndSettle();
-      final goiField = tester.widget<TextField>(find.byType(TextField));
+      final goiField = tester.widget<TextField>(find.byType(TextField).last);
       expect(goiField.controller!.text, '0001');
+      await tester.ensureVisible(find.text('Approve'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Approve'));
       await tester.pumpAndSettle();
       expect(fakeFirestore.approvedLoreCodes, ['RLM-0000', 'GOI-0001']);
@@ -2467,6 +2515,1219 @@ void main() {
       expect(find.text('MEMORANDUM 02'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'Authors can customize page surroundings in StudioWizardScreen and readers can toggle Scene in ReaderScreen & LoreEntryDetailScreen',
+    (tester) async {
+      final fakeFirestore = _FakeCouncilFirestoreService();
+      final author = AppUser(
+        uid: 'u_scene_author',
+        displayName: 'Scene_Scribe',
+        email: 'scene@codex.org',
+        role: UserRole.author,
+        createdAt: DateTime(2026),
+      );
+
+      final publishedArtifact = _sampleArtifact(
+        id: 'art_scene',
+        title: 'Lantern of Ash',
+      ).copyWith(
+        description: 'A glowing ash lantern.',
+        authorId: 'u_scene_author',
+        status: ArtifactStatus.approved,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            firebaseReadyProvider.overrideWith((ref) => false),
+            firestoreServiceProvider.overrideWith((ref) => fakeFirestore),
+            currentUserProvider.overrideWith((ref) => Stream.value(author)),
+          ],
+          child: MaterialApp(
+            theme: CodexTheme.build(CodexThemeMode.dark),
+            home: StudioWizardScreen(initialArtifact: publishedArtifact),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('PAGE SURROUNDING & ATMOSPHERE'), findsOneWidget);
+
+      final crimsonChip = find.text('Crimson Crypt');
+      await tester.ensureVisible(crimsonChip);
+      await tester.pumpAndSettle();
+      await tester.tap(crimsonChip);
+      await tester.pumpAndSettle();
+
+      final customizeBtn = find.text('Customize');
+      await tester.ensureVisible(customizeBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(customizeBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Fill Mode'), findsOneWidget);
+      expect(find.text('Animated Atmosphere'), findsOneWidget);
+      expect(find.text('Dossier Box & Card Styling'), findsOneWidget);
+      expect(find.text('Box Fill'), findsOneWidget);
+      expect(find.text('Box Accent'), findsOneWidget);
+      expect(find.text('Box Text'), findsOneWidget);
+      expect(find.text('Box Opacity'), findsOneWidget);
+      expect(find.text('Border Opacity'), findsOneWidget);
+
+      final runicChip = find.text('Runic Rings');
+      await tester.ensureVisible(runicChip);
+      await tester.pumpAndSettle();
+      await tester.tap(runicChip);
+      await tester.pumpAndSettle();
+
+      final submitRevBtn = find.text('Submit revision for review');
+      await tester.ensureVisible(submitRevBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(submitRevBtn);
+      await tester.pumpAndSettle();
+
+      expect(fakeFirestore.submittedArtifactRevisions, hasLength(1));
+      final savedStyle =
+          fakeFirestore.submittedArtifactRevisions.single.backdropStyle;
+      expect(savedStyle, isNotNull);
+      expect(savedStyle!.isCustomized, isTrue);
+      expect(savedStyle.effect, CodexBackdropEffect.runicRings);
+
+      final styledArtifact = publishedArtifact.copyWith(
+        backdropStyle: savedStyle,
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey('scope_reader_scene'),
+          overrides: [firebaseReadyProvider.overrideWith((ref) => false)],
+          child: MaterialApp(
+            theme: CodexTheme.build(CodexThemeMode.dark),
+            home: ReaderScreen(artifact: styledArtifact),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CodexBackdropScope), findsOneWidget);
+      expect(find.text('✦ Scene'), findsOneWidget);
+
+      await tester.tap(find.text('✦ Scene'));
+      await tester.pumpAndSettle();
+      expect(find.byType(CodexBackdropScope), findsNothing);
+
+      await tester.tap(find.text('✦ Scene'));
+      await tester.pumpAndSettle();
+      expect(find.byType(CodexBackdropScope), findsOneWidget);
+
+      final styledRealm = LoreEntry(
+        id: 'realm_scene_1',
+        division: ArchiveDivision.realms,
+        entryCode: 'RLM-0001',
+        title: 'Sunken Observatory',
+        classification: 'Veiled',
+        originOrDomain: 'Deep Trench',
+        summary: 'Submerged dome of brass.',
+        dossierContent: 'Stars still reflect below the waves.',
+        backdropStyle: CodexBackdropStyle.fromPreset(
+          CodexBackdropPreset.astralObservatory,
+        ),
+        status: ArtifactStatus.approved,
+        updatedAt: DateTime(2026),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey('scope_lore_scene'),
+          overrides: [firebaseReadyProvider.overrideWith((ref) => false)],
+          child: MaterialApp(
+            theme: CodexTheme.build(CodexThemeMode.dark),
+            home: LoreEntryDetailScreen(entry: styledRealm),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CodexBackdropScope), findsOneWidget);
+      expect(find.text('✦ Scene'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'buildCodexSlideRoute renders cached arcane page-turn transition across push & pop without stalling',
+    (tester) async {
+      PageTransitionCache.warmUp(CodexPalette.dark);
+
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(disableAnimations: false),
+          child: MaterialApp(
+            theme: CodexTheme.build(CodexThemeMode.dark),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: CodexButton(
+                    label: 'Turn Page',
+                    onTap: () => Navigator.of(context).push(
+                      buildCodexSlideRoute(
+                        Scaffold(
+                          body: Center(
+                            child: CodexButton(
+                              label: 'Close Leaf',
+                              onTap: () => Navigator.of(context).pop(),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Turn Page'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 140));
+
+      expect(find.byType(CodexPageTurnTransition), findsWidgets);
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is CustomPaint && w.painter is ArcaneEdgeShimmerPainter,
+        ),
+        findsWidgets,
+      );
+      expect(PageTransitionCache.isWarmedFor(CodexThemeMode.dark), isTrue);
+
+      await tester.pumpAndSettle();
+      expect(find.text('Close Leaf'), findsOneWidget);
+      final settledDx = tester.getTopLeft(find.text('Close Leaf')).dx;
+
+      await tester.tap(find.text('Close Leaf'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(find.byType(CodexPageTurnTransition), findsWidgets);
+      expect(tester.getTopLeft(find.text('Close Leaf')).dx, greaterThan(settledDx));
+
+      await tester.pumpAndSettle();
+      expect(find.text('Turn Page'), findsOneWidget);
+
+      PageTransitionCache.clear();
+    },
+  );
+
+  testWidgets(
+    'buildCodexReadingRoute shows Reading Portal loading veil before revealing ReaderScreen and pops directly on Back',
+    (tester) async {
+      final story = _sampleArtifact(
+        id: 'art_portal_1',
+        number: 1,
+        title: 'Dracula Tome of Undying',
+      ).copyWith(
+        description: 'A crimson relic.',
+        backdropStyle: CodexBackdropStyle.fromPreset(
+          CodexBackdropPreset.crimsonCrypt,
+        ),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [firebaseReadyProvider.overrideWith((ref) => false)],
+          child: MaterialApp(
+            theme: CodexTheme.build(CodexThemeMode.dark),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: CodexButton(
+                    label: 'Open Story',
+                    onTap: () => Navigator.of(context).push(
+                      buildCodexReadingRoute(
+                        metadata: CodexReadingPortalMetadata.fromArtifact(
+                          story,
+                        ),
+                        builder: (_) => ReaderScreen(artifact: story),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Open Story'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+
+      // Dedicated Reading Portal loading veil is shown first
+      expect(find.byType(ArcaneSealRing), findsOneWidget);
+      expect(find.text('Dracula Tome of Undying'), findsOneWidget);
+      expect(find.text('Artifact [0001]'), findsWidgets);
+
+      // Settles cleanly into ReaderScreen
+      await tester.pumpAndSettle();
+      expect(find.byType(ArcaneSealRing), findsNothing);
+      expect(find.text('LOG DESCRIPTION'), findsOneWidget);
+      expect(find.text('‹ Archive'), findsOneWidget);
+
+      // Pressing Back pops directly to caller without returning to the portal
+      await tester.tap(find.text('‹ Archive'));
+      await tester.pumpAndSettle();
+      expect(find.text('Open Story'), findsOneWidget);
+      expect(find.byType(ArcaneSealRing), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Truth Points gate Level 1 Seekers from creating logs and award unique open, read-to-end, vote, and creation points once',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final fakeFs = _FakeCouncilFirestoreService();
+      final level1User = AppUser(
+        uid: 'u_l1',
+        displayName: 'Novice_Seeker',
+        email: 'l1@codex.org',
+        role: UserRole.reader,
+        truthPoints: 6,
+        createdAt: DateTime(2026),
+      );
+      expect(level1User.hierarchyLevel, 1);
+      expect(level1User.canCreateLogs, isFalse);
+
+      // 1. Level 1 Seeker is locked out of log creation in TranscribeScreen
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey('scope_tp_l1'),
+          overrides: [
+            firebaseReadyProvider.overrideWith((ref) => true),
+            firestoreServiceProvider.overrideWith((ref) => fakeFs),
+            currentUserProvider.overrideWith((ref) => Stream.value(level1User)),
+            authorSubmissionsProvider.overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+            authorLoreSubmissionsProvider(ArchiveDivision.realms).overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+            authorLoreSubmissionsProvider(ArchiveDivision.groupsOfInterest)
+                .overrideWith((ref) => Stream.value(const [])),
+            authorLoreSubmissionsProvider(ArchiveDivision.entities).overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+          ],
+          child: MaterialApp(
+            theme: CodexTheme.build(CodexThemeMode.dark),
+            home: const Scaffold(body: TranscribeScreen()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('INITIATION REQUIRED · LEVEL 2'), findsOneWidget);
+      expect(
+        find.text('✦ 6 / 25 Truth Points (19 TP to Level 2)'),
+        findsOneWidget,
+      );
+      expect(find.text('＋ New'), findsNothing);
+
+      // 2. Reading a story awards completion TP only after dwell + reaching end, and voting awards once
+      final art = _sampleArtifact();
+      fakeFs.artifactsById[art.id] = art;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey('scope_tp_reader'),
+          overrides: [
+            firebaseReadyProvider.overrideWith((ref) => true),
+            firestoreServiceProvider.overrideWith((ref) => fakeFs),
+            currentUserProvider.overrideWith((ref) => Stream.value(level1User)),
+          ],
+          child: MaterialApp(
+            theme: CodexTheme.build(CodexThemeMode.dark),
+            home: ReaderScreen(artifact: art),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Before 4s dwell AND before reaching bottom: completion TP is not awarded
+      expect(fakeFs.tpByClaimKey.containsKey('complete_art_${art.id}'), isFalse);
+
+      // Even after waiting 5s while still at top, scrollable log is not complete
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(fakeFs.tpByClaimKey.containsKey('complete_art_${art.id}'), isFalse);
+
+      // Scrolling down to the end triggers read-to-end completion TP once
+      final upvoteBtn = find.text('▲');
+      await tester.ensureVisible(upvoteBtn);
+      await tester.pumpAndSettle();
+      expect(
+        fakeFs.tpByClaimKey['complete_art_${art.id}'],
+        CodexTruthPoints.storyComplete,
+      );
+
+      // Voting awards once and toggling vote never double-claims
+      await tester.tap(upvoteBtn);
+      await tester.pumpAndSettle();
+      expect(
+        fakeFs.tpByClaimKey['vote_art_${art.id}'],
+        CodexTruthPoints.voteArtifact,
+      );
+      await tester.tap(find.text('▼'));
+      await tester.pumpAndSettle();
+      expect(fakeFs.totalAwardedTp, 6);
+
+      // Re-claiming same open key returns 0
+      final firstOpen = await fakeFs.awardTruthPointsOnce(
+        userId: level1User.uid,
+        claimKey: CodexTruthPoints.artifactOpenClaim(art.id),
+        points: CodexTruthPoints.storyOpen,
+      );
+      final duplicateOpen = await fakeFs.awardTruthPointsOnce(
+        userId: level1User.uid,
+        claimKey: CodexTruthPoints.artifactOpenClaim(art.id),
+        points: CodexTruthPoints.storyOpen,
+      );
+      expect(firstOpen, CodexTruthPoints.storyOpen);
+      expect(duplicateOpen, 0);
+
+      // 3. Level 2 Seeker (>= 25 TP) unlocks ＋ New & submitting a new log claims creation TP once
+      final level2User = AppUser(
+        uid: 'u_l2',
+        displayName: 'Initiate_Seeker',
+        email: 'l2@codex.org',
+        role: UserRole.reader,
+        truthPoints: 25,
+        createdAt: DateTime(2026),
+      );
+      expect(level2User.hierarchyLevel, 2);
+      expect(level2User.canCreateLogs, isTrue);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey('scope_tp_l2'),
+          overrides: [
+            firebaseReadyProvider.overrideWith((ref) => true),
+            firestoreServiceProvider.overrideWith((ref) => fakeFs),
+            currentUserProvider.overrideWith((ref) => Stream.value(level2User)),
+            approvedArtifactsProvider.overrideWith((ref) => Stream.value([art])),
+            loreConfigProvider.overrideWith((ref) => Stream.value(const LoreConfig())),
+            authorSubmissionsProvider.overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+            authorLoreSubmissionsProvider(ArchiveDivision.realms).overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+            authorLoreSubmissionsProvider(ArchiveDivision.groupsOfInterest)
+                .overrideWith((ref) => Stream.value(const [])),
+            authorLoreSubmissionsProvider(ArchiveDivision.entities).overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+          ],
+          child: MaterialApp(
+            theme: CodexTheme.build(CodexThemeMode.dark),
+            home: const Scaffold(body: TranscribeScreen()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('INITIATION REQUIRED · LEVEL 2'), findsNothing);
+      expect(find.text('＋ New'), findsOneWidget);
+
+      await tester.tap(find.text('＋ New'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(find.byType(ArcaneSealRing), findsOneWidget);
+      expect(find.text('Clairvoyance Studio'), findsOneWidget);
+
+      await tester.pumpAndSettle();
+      expect(find.byType(ArcaneSealRing), findsNothing);
+      expect(find.byType(StudioWizardScreen), findsOneWidget);
+
+      await tester.enterText(
+        find.widgetWithText(TextField, 'e.g. The Silent Astrolabe'),
+        'Ashen Lantern',
+      );
+      await tester.tap(find.widgetWithText(CodexChip, 'Beneficial'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byWidgetPredicate(
+          (w) =>
+              w is TextField &&
+              (w.decoration?.hintText?.contains('1920s London') ?? false),
+        ),
+        'Rome',
+      );
+      final descField = find.byWidgetPredicate(
+        (w) =>
+            w is TextField &&
+            (w.decoration?.hintText?.contains('Briefly describe') ?? false),
+      );
+      await tester.ensureVisible(descField);
+      await tester.pumpAndSettle();
+      await tester.enterText(descField, 'Brief summary.');
+      await tester.pumpAndSettle();
+      final recField = find.byWidgetPredicate(
+        (w) =>
+            w is TextField &&
+            (w.decoration?.hintText?.contains('Where it was found') ?? false),
+      );
+      await tester.ensureVisible(recField);
+      await tester.pumpAndSettle();
+      await tester.enterText(recField, 'Recovered safely.');
+      await tester.pumpAndSettle();
+      final chapField = find.descendant(
+        of: find.byType(ChapterComposer),
+        matching: find.byType(TextField),
+      );
+      await tester.ensureVisible(chapField);
+      await tester.pumpAndSettle();
+      await tester.enterText(chapField, 'Full first-hand account.');
+      await tester.pumpAndSettle();
+
+      final submitBtn = find.text('Submit for review');
+      await tester.drag(
+        find.byType(SingleChildScrollView).first,
+        const Offset(0, -1000),
+      );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(submitBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(submitBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Enter an artifact title.'), findsNothing);
+      expect(find.text('Select an anomaly class.'), findsNothing);
+      expect(
+        find.text('Enter an era, time, or place of origin.'),
+        findsNothing,
+      );
+      expect(
+        find.text('Enter a short description of what is recorded in the logs.'),
+        findsNothing,
+      );
+      expect(find.text('Enter the Adventurer recovery log.'), findsNothing);
+      expect(find.text('Write the Discoverer POV chapter.'), findsNothing);
+      expect(fakeFs.savedArtifactSubmissions, hasLength(1));
+      expect(
+        fakeFs.tpByClaimKey['create_artifacts_saved_art_1'],
+        CodexTruthPoints.logCreate,
+      );
+      expect(find.byType(StudioWizardScreen), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Admin can feature, reorder, and remove chapters across Artifact and Lore divisions in CouncilScreen',
+    (tester) async {
+      final fakeFs = _FakeCouncilFirestoreService();
+      final admin = AppUser(
+        uid: 'u_admin_feat',
+        displayName: 'Overseer_Prime',
+        email: 'admin@codex.org',
+        role: UserRole.admin,
+        createdAt: DateTime(2026),
+      );
+      final pubArt = _sampleArtifact(id: 'art_pub_feat');
+      final pubEntity = LoreEntry(
+        id: 'ent_pub_feat',
+        division: ArchiveDivision.entities,
+        entryNumber: 1,
+        entryCode: 'ENT-0001',
+        title: 'The Salt Scribe',
+        classification: 'Elusive',
+        originOrDomain: 'Glass Atrium',
+        summary: 'Writes on crystalline sheets.',
+        dossierContent: 'Dossier prose.',
+        status: ArtifactStatus.approved,
+        updatedAt: DateTime(2026),
+      );
+      final configCtrl = StreamController<LoreConfig>.broadcast();
+      addTearDown(configCtrl.close);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            firebaseReadyProvider.overrideWith((ref) => false),
+            firestoreServiceProvider.overrideWith((ref) => fakeFs),
+            currentUserProvider.overrideWith((ref) => Stream.value(admin)),
+            loreConfigProvider.overrideWith((ref) async* {
+              yield LoreConfig(featuredChapters: fakeFs.featuredChapters);
+              yield* configCtrl.stream;
+            }),
+            approvedArtifactsProvider.overrideWith((ref) => Stream.value([pubArt])),
+            pendingArtifactsProvider.overrideWith((ref) => Stream.value(const [])),
+            pendingLoreEntriesProvider(ArchiveDivision.entities)
+                .overrideWith((ref) => Stream.value(const [])),
+            liveApprovedLoreEntriesProvider(ArchiveDivision.entities)
+                .overrideWith((ref) => Stream.value([pubEntity])),
+            for (final d in const [
+              ArchiveDivision.realms,
+              ArchiveDivision.groupsOfInterest,
+            ]) ...[
+              pendingLoreEntriesProvider(d)
+                  .overrideWith((ref) => Stream.value(const [])),
+              liveApprovedLoreEntriesProvider(d)
+                  .overrideWith((ref) => Stream.value(const [])),
+            ],
+          ],
+          child: MaterialApp(
+            theme: CodexTheme.build(CodexThemeMode.dark),
+            home: const CouncilScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Switch to Published under Artifacts and feature the artifact
+      await tester.tap(find.text('Published (1)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Retract'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('★ Feature on Landing'));
+      configCtrl.add(LoreConfig(featuredChapters: fakeFs.featuredChapters));
+      await tester.pumpAndSettle();
+
+      expect(fakeFs.featuredChapters, hasLength(1));
+      expect(fakeFs.featuredChapters.single.entryId, 'art_pub_feat');
+
+      // Switch to Entities division and feature an Entity entry too
+      await tester.tap(find.text('◈ Entities'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Published (1)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Retract'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('★ Feature on Landing'));
+      configCtrl.add(LoreConfig(featuredChapters: fakeFs.featuredChapters));
+      await tester.pumpAndSettle();
+
+      expect(fakeFs.featuredChapters, hasLength(2));
+      expect(fakeFs.featuredChapters[1].division, ArchiveDivision.entities);
+
+      // Open Featured (2) tab, move second item up, and remove first
+      await tester.tap(find.text('Featured (2)'));
+      await tester.pumpAndSettle();
+      expect(find.text('The Salt Scribe'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Move up').at(1));
+      configCtrl.add(LoreConfig(featuredChapters: fakeFs.featuredChapters));
+      await tester.pumpAndSettle();
+      expect(fakeFs.featuredChapters.first.entryId, 'ent_pub_feat');
+
+      await tester.tap(find.text('Remove from Featured').first);
+      configCtrl.add(LoreConfig(featuredChapters: fakeFs.featuredChapters));
+      await tester.pumpAndSettle();
+      expect(fakeFs.featuredChapters, hasLength(1));
+      expect(fakeFs.featuredChapters.single.entryId, 'art_pub_feat');
+    },
+  );
+
+  testWidgets(
+    'Council Members tab enforces Level 4 cap for Admin and Level 5 / Overseer promotion for Super Admin without displaying Puppeteer',
+    (tester) async {
+      final fakeFs = _FakeCouncilFirestoreService();
+      final admin = AppUser(
+        uid: 'u_admin_mgr',
+        displayName: 'Overseer_A',
+        email: 'admin@codex.org',
+        role: UserRole.admin,
+        createdAt: DateTime(2026),
+      );
+      final superAdmin = AppUser(
+        uid: 'u_super_mgr',
+        displayName: 'Hidden_Zero',
+        email: 'super@codex.org',
+        role: UserRole.superAdmin,
+        inUniverseRole: 'The Puppeteer',
+        createdAt: DateTime(2026),
+      );
+      final member = AppUser(
+        uid: 'u_seeker_cap',
+        displayName: 'Chronicler_Vex',
+        email: 'vex@codex.org',
+        role: UserRole.reader,
+        truthPoints: 400,
+        createdAt: DateTime(2026),
+      );
+
+      // 1. Regular Admin sees Level 4 assignment, NOT Level 5 or Admin/Overseer
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey('scope_admin_members'),
+          overrides: [
+            firebaseReadyProvider.overrideWith((ref) => false),
+            firestoreServiceProvider.overrideWith((ref) => fakeFs),
+            currentUserProvider.overrideWith((ref) => Stream.value(admin)),
+            allUsersProvider.overrideWith((ref) => Stream.value([admin, member])),
+            approvedArtifactsProvider.overrideWith((ref) => Stream.value(const [])),
+            pendingArtifactsProvider.overrideWith((ref) => Stream.value(const [])),
+            for (final d in const [
+              ArchiveDivision.realms,
+              ArchiveDivision.groupsOfInterest,
+              ArchiveDivision.entities,
+            ]) ...[
+              pendingLoreEntriesProvider(d)
+                  .overrideWith((ref) => Stream.value(const [])),
+              liveApprovedLoreEntriesProvider(d)
+                  .overrideWith((ref) => Stream.value(const [])),
+            ],
+          ],
+          child: MaterialApp(
+            theme: CodexTheme.build(CodexThemeMode.dark),
+            home: const CouncilScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Members'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Chronicler_Vex'), findsOneWidget);
+      expect(find.text('The Seer · Level 3 · ✦ 400 TP'), findsOneWidget);
+      expect(find.text('Assign Level 4'), findsOneWidget);
+      expect(find.text('Assign Level 5'), findsNothing);
+      expect(find.text('Admin · The Overseer'), findsNothing);
+      expect(find.textContaining('Puppeteer'), findsNothing);
+
+      await tester.tap(find.text('Assign Level 4'));
+      await tester.pumpAndSettle();
+      expect(fakeFs.hierarchyUpdates.last.assignedLevel, 4);
+
+      // 2. Super Admin unlocks Level 5 + Admin · The Overseer while Puppeteer stays hidden
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey('scope_super_members'),
+          overrides: [
+            firebaseReadyProvider.overrideWith((ref) => false),
+            firestoreServiceProvider.overrideWith((ref) => fakeFs),
+            currentUserProvider.overrideWith((ref) => Stream.value(superAdmin)),
+            allUsersProvider.overrideWith(
+              (ref) => Stream.value([superAdmin, member]),
+            ),
+            approvedArtifactsProvider.overrideWith((ref) => Stream.value(const [])),
+            pendingArtifactsProvider.overrideWith((ref) => Stream.value(const [])),
+            for (final d in const [
+              ArchiveDivision.realms,
+              ArchiveDivision.groupsOfInterest,
+              ArchiveDivision.entities,
+            ]) ...[
+              pendingLoreEntriesProvider(d)
+                  .overrideWith((ref) => Stream.value(const [])),
+              liveApprovedLoreEntriesProvider(d)
+                  .overrideWith((ref) => Stream.value(const [])),
+            ],
+          ],
+          child: MaterialApp(
+            theme: CodexTheme.build(CodexThemeMode.dark),
+            home: const CouncilScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Members'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Puppeteer'), findsNothing);
+      expect(find.text('Assign Level 5'), findsOneWidget);
+      expect(find.text('Admin · The Overseer'), findsOneWidget);
+
+      await tester.tap(find.text('Admin · The Overseer'));
+      await tester.pumpAndSettle();
+      expect(fakeFs.hierarchyUpdates.last.role, UserRole.admin);
+
+      await tester.ensureVisible(find.text('Assign Level 5'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Assign Level 5'));
+      await tester.pumpAndSettle();
+      expect(fakeFs.hierarchyUpdates.last.assignedLevel, 5);
+    },
+  );
+
+  testWidgets(
+    'Council Members tab supports searching by name, email, rank title, and level without matching secret title',
+    (tester) async {
+      final fakeFs = _FakeCouncilFirestoreService();
+      final superAdmin = AppUser(
+        uid: 'u_super_search',
+        displayName: 'ThirdTempest',
+        email: 'zero@codex.org',
+        role: UserRole.superAdmin,
+        inUniverseRole: 'The Puppeteer',
+        createdAt: DateTime(2026),
+      );
+      final alucard = AppUser(
+        uid: 'u_alucard',
+        displayName: 'Alucard, Son of Dracula',
+        email: 'alucard@codex.org',
+        role: UserRole.moderator,
+        createdAt: DateTime(2026),
+      );
+      final initiate = AppUser(
+        uid: 'u_initiate',
+        displayName: 'TestTwo',
+        email: 'test2@codex.org',
+        role: UserRole.reader,
+        truthPoints: 4,
+        createdAt: DateTime(2026),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            firebaseReadyProvider.overrideWith((ref) => false),
+            firestoreServiceProvider.overrideWith((ref) => fakeFs),
+            currentUserProvider.overrideWith((ref) => Stream.value(superAdmin)),
+            allUsersProvider.overrideWith(
+              (ref) => Stream.value([alucard, initiate, superAdmin]),
+            ),
+            approvedArtifactsProvider.overrideWith((ref) => Stream.value(const [])),
+            pendingArtifactsProvider.overrideWith((ref) => Stream.value(const [])),
+            for (final d in const [
+              ArchiveDivision.realms,
+              ArchiveDivision.groupsOfInterest,
+              ArchiveDivision.entities,
+            ]) ...[
+              pendingLoreEntriesProvider(d)
+                  .overrideWith((ref) => Stream.value(const [])),
+              liveApprovedLoreEntriesProvider(d)
+                  .overrideWith((ref) => Stream.value(const [])),
+            ],
+          ],
+          child: MaterialApp(
+            theme: CodexTheme.build(CodexThemeMode.dark),
+            home: const CouncilScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Members'));
+      await tester.pumpAndSettle();
+
+      final searchField = find.byType(TextField);
+      expect(searchField, findsOneWidget);
+      expect(find.text('Alucard, Son of Dracula'), findsOneWidget);
+      expect(find.text('TestTwo'), findsOneWidget);
+
+      await tester.enterText(searchField, 'Alucard');
+      await tester.pumpAndSettle();
+      expect(find.text('Alucard, Son of Dracula'), findsOneWidget);
+      expect(find.text('TestTwo'), findsNothing);
+
+      // Searching by level or email also resolves the member
+      await tester.enterText(searchField, 'level 1');
+      await tester.pumpAndSettle();
+      expect(find.text('TestTwo'), findsOneWidget);
+      expect(find.text('Alucard, Son of Dracula'), findsNothing);
+
+      // Secret Super Admin title must not match via search
+      await tester.enterText(searchField, 'Puppeteer');
+      await tester.pumpAndSettle();
+      expect(find.text('No matching members found.'), findsOneWidget);
+      expect(find.text('ThirdTempest'), findsNothing);
+
+      // Clear restores all members
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pumpAndSettle();
+      expect(find.text('Alucard, Son of Dracula'), findsOneWidget);
+      expect(find.text('TestTwo'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('ThirdTempest'),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(find.text('ThirdTempest'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Sanctum renders 4 Level-2 branches at 25 TP and 2 Level-3 branches (The Seer / The Sage) for Level-3 users',
+    (tester) async {
+      final lv2User = AppUser(
+        uid: 'u_lv2_branch',
+        displayName: 'Field_Scout',
+        email: 'lv2@codex.org',
+        role: UserRole.reader,
+        truthPoints: 30,
+        vanguardBranch: 'The Observer',
+        createdAt: DateTime(2026),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey('scope_lv2_branches'),
+          overrides: [
+            firebaseReadyProvider.overrideWith((ref) => false),
+            currentUserProvider.overrideWith((ref) => Stream.value(lv2User)),
+          ],
+          child: MaterialApp(
+            theme: CodexTheme.build(CodexThemeMode.dark),
+            home: const Scaffold(body: SanctumScreen()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('The Observer · Level 2'), findsOneWidget);
+      expect(find.text('LEVEL 2 VANGUARD BRANCH'), findsOneWidget);
+      expect(find.widgetWithText(CodexChip, 'The Adventurer'), findsOneWidget);
+      expect(find.widgetWithText(CodexChip, 'The Enforcer'), findsOneWidget);
+      expect(find.widgetWithText(CodexChip, 'The Architect'), findsOneWidget);
+      expect(find.widgetWithText(CodexChip, 'The Observer'), findsOneWidget);
+
+      final lv3User = AppUser(
+        uid: 'u_lv3_branch',
+        displayName: 'Archivist_Scribe',
+        email: 'lv3@codex.org',
+        role: UserRole.author,
+        authorBranch: 'The Sage',
+        createdAt: DateTime(2026),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey('scope_lv3_branches'),
+          overrides: [
+            firebaseReadyProvider.overrideWith((ref) => false),
+            currentUserProvider.overrideWith((ref) => Stream.value(lv3User)),
+          ],
+          child: MaterialApp(
+            theme: CodexTheme.build(CodexThemeMode.dark),
+            home: const Scaffold(body: SanctumScreen()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('The Sage · Level 3'), findsOneWidget);
+      expect(find.text('LEVEL 3 ORDER BRANCH'), findsOneWidget);
+      expect(find.widgetWithText(CodexChip, 'The Seer'), findsOneWidget);
+      expect(find.widgetWithText(CodexChip, 'The Sage'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'ChapterComposer Preview preserves leading spaces and leading blank lines',
+    (tester) async {
+      final flushCtrl = CodexMarkupEditingController(
+        text: '[fx=whisper,bold]help[/fx]',
+      );
+      final indentedCtrl = CodexMarkupEditingController(
+        text: '\n\n                    [fx=whisper,bold]help[/fx]',
+      );
+      addTearDown(flushCtrl.dispose);
+      addTearDown(indentedCtrl.dispose);
+
+      // Pump flush control vs indented control in Preview
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CodexTheme.build(CodexThemeMode.dark),
+          home: Scaffold(body: ChapterComposer(controller: flushCtrl)),
+        ),
+      );
+      await tester.tap(find.text('Preview'));
+      await tester.pumpAndSettle();
+      final flushRich = tester.widget<RichText>(
+        find.byWidgetPredicate(
+          (w) => w is RichText && w.text.toPlainText().contains('help'),
+        ),
+      );
+      final flushOrigin = tester.getTopLeft(find.byWidget(flushRich));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CodexTheme.build(CodexThemeMode.dark),
+          home: Scaffold(body: ChapterComposer(controller: indentedCtrl)),
+        ),
+      );
+      await tester.tap(find.text('Preview'));
+      await tester.pumpAndSettle();
+      final indentedRich = tester.widget<RichText>(
+        find.byWidgetPredicate(
+          (w) => w is RichText && w.text.toPlainText().contains('help'),
+        ),
+      );
+      final indentedTopLeft = tester.getTopLeft(find.byWidget(indentedRich));
+
+      // Leading blank lines shift the text block downward
+      expect(indentedTopLeft.dy, greaterThan(flushOrigin.dy + 30));
+      // Leading horizontal spaces remain intact inside the rendered span
+      expect(indentedRich.text.toPlainText(), contains('\u00A0' * 20));
+    },
+  );
+
+  testWidgets(
+    'Council Pending, Published, and Featured tabs support live search and direct star featuring on Published logs',
+    (tester) async {
+      final fakeFs = _FakeCouncilFirestoreService();
+      final admin = AppUser(
+        uid: 'u_admin_search_star',
+        displayName: 'Overseer_Search',
+        email: 'overseer@codex.org',
+        role: UserRole.admin,
+        createdAt: DateTime(2026),
+      );
+      final pend1 = _sampleArtifact(
+        id: 'art_pend_1',
+        number: 0,
+        title: 'Whispering Compass',
+        origin: 'Alexandria',
+      ).copyWith(status: ArtifactStatus.pending);
+      final pend2 = _sampleArtifact(
+        id: 'art_pend_2',
+        number: 0,
+        title: 'Ashen Sundial',
+        origin: 'Thebes',
+      ).copyWith(status: ArtifactStatus.pending);
+      final pub1 = _sampleArtifact(
+        id: 'art_pub_1',
+        number: 101,
+        title: 'Brass Astrolabe',
+        origin: 'Memphis',
+      );
+      final pub2 = _sampleArtifact(
+        id: 'art_pub_2',
+        number: 202,
+        title: 'Obsidian Bell',
+        origin: 'Babylon',
+      );
+      final configCtrl = StreamController<LoreConfig>.broadcast();
+      addTearDown(configCtrl.close);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            firebaseReadyProvider.overrideWith((ref) => false),
+            firestoreServiceProvider.overrideWith((ref) => fakeFs),
+            currentUserProvider.overrideWith((ref) => Stream.value(admin)),
+            loreConfigProvider.overrideWith((ref) async* {
+              yield LoreConfig(featuredChapters: fakeFs.featuredChapters);
+              yield* configCtrl.stream;
+            }),
+            pendingArtifactsProvider.overrideWith(
+              (ref) => Stream.value([pend1, pend2]),
+            ),
+            approvedArtifactsProvider.overrideWith(
+              (ref) => Stream.value([pub1, pub2]),
+            ),
+            for (final d in const [
+              ArchiveDivision.realms,
+              ArchiveDivision.groupsOfInterest,
+              ArchiveDivision.entities,
+            ]) ...[
+              pendingLoreEntriesProvider(d)
+                  .overrideWith((ref) => Stream.value(const [])),
+              liveApprovedLoreEntriesProvider(d)
+                  .overrideWith((ref) => Stream.value(const [])),
+            ],
+          ],
+          child: MaterialApp(
+            theme: CodexTheme.build(CodexThemeMode.dark),
+            home: const CouncilScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Search Pending tab
+      expect(find.text('Whispering Compass'), findsOneWidget);
+      expect(find.text('Ashen Sundial'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'Thebes');
+      await tester.pumpAndSettle();
+      expect(find.text('Ashen Sundial'), findsOneWidget);
+      expect(find.text('Whispering Compass'), findsNothing);
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pumpAndSettle();
+
+      // 2. Switch to Published, search, and feature directly via the star icon button
+      await tester.tap(find.text('Published (2)'));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.star_border_rounded), findsNWidgets(2));
+
+      await tester.enterText(find.byType(TextField), '0202');
+      await tester.pumpAndSettle();
+      expect(find.text('Obsidian Bell'), findsOneWidget);
+      expect(find.text('Brass Astrolabe'), findsNothing);
+
+      // Tap the star button directly on the Published row (without clicking Retract)
+      await tester.tap(find.byIcon(Icons.star_border_rounded).first);
+      configCtrl.add(LoreConfig(featuredChapters: fakeFs.featuredChapters));
+      await tester.pumpAndSettle();
+      expect(fakeFs.featuredChapters, hasLength(1));
+      expect(fakeFs.featuredChapters.single.entryId, 'art_pub_2');
+      expect(find.byIcon(Icons.star_rounded), findsOneWidget);
+
+      // Clear search and feature Brass Astrolabe via its star too
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.star_border_rounded).first);
+      configCtrl.add(LoreConfig(featuredChapters: fakeFs.featuredChapters));
+      await tester.pumpAndSettle();
+      expect(fakeFs.featuredChapters, hasLength(2));
+
+      // 3. Switch to Featured (2) and verify live search
+      await tester.tap(find.text('Featured (2)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Obsidian Bell'), findsOneWidget);
+      expect(find.text('Brass Astrolabe'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), 'Memphis');
+      await tester.pumpAndSettle();
+      expect(find.text('Brass Astrolabe'), findsOneWidget);
+      expect(find.text('Obsidian Bell'), findsNothing);
+
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pumpAndSettle();
+      expect(find.text('Obsidian Bell'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'showRelicCropDialog crops to 1:1 within storage cap and ReaderScreen renders un-cropped CodexIllustrationFrame',
+    (tester) async {
+      final rec = ui.PictureRecorder();
+      final canvas = Canvas(rec);
+      canvas.drawRect(
+        const Rect.fromLTWH(0, 0, 800, 400),
+        Paint()..color = const Color(0xFF443322),
+      );
+      final pic = rec.endRecording();
+      final syncImg = pic.toImageSync(800, 400);
+      pic.dispose();
+      addTearDown(syncImg.dispose);
+
+      // Valid 1x1 PNG bytes for staged Image.memory verification
+      final validPngBytes = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      );
+
+      PreparedCodexImage? croppedResult;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CodexTheme.build(CodexThemeMode.dark),
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => Center(
+                child: ElevatedButton(
+                  onPressed: () async {
+                    croppedResult = await showRelicCropDialog(
+                      ctx,
+                      rawBytes: validPngBytes,
+                      preDecodedImage: syncImg,
+                      prepareImage: (raw, {normalizedCropRect}) async {
+                        final r = CodexImageProcessor.computeCropRect(
+                          const Size(800, 400),
+                          normalizedCropRect ?? const Rect.fromLTWH(0, 0, 1, 1),
+                        );
+                        return PreparedCodexImage(
+                          bytes: raw,
+                          width: r.width.round(),
+                          height: r.height.round(),
+                          extension: 'png',
+                        );
+                      },
+                    );
+                  },
+                  child: const Text('Open Cropper'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Open Cropper'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Crop & Resize Relic Illustration'), findsOneWidget);
+      expect(find.byType(RawImage), findsOneWidget);
+      await tester.tap(find.text('1:1'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Apply & Save'));
+      await tester.pumpAndSettle();
+
+      expect(croppedResult, isNotNull);
+      expect(croppedResult!.width, croppedResult!.height);
+      expect(
+        croppedResult!.byteLength,
+        lessThanOrEqualTo(CodexImageProcessor.maxStoredBytes),
+      );
+
+      // Verify ReaderScreen displays staged image inside CodexIllustrationFrame with BoxFit.contain
+      final artWithImg = _sampleArtifact(
+        id: 'art_img_frame',
+        number: 3,
+      ).copyWith(stagedImageBase64: base64Encode(croppedResult!.bytes));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            firebaseReadyProvider.overrideWith((ref) => false),
+            currentUserProvider.overrideWith((ref) => Stream.value(null)),
+          ],
+          child: MaterialApp(
+            theme: CodexTheme.build(CodexThemeMode.dark),
+            home: ReaderScreen(artifact: artWithImg),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CodexIllustrationFrame), findsOneWidget);
+      final renderedImg = tester.widget<Image>(find.byType(Image).first);
+      expect(renderedImg.fit, BoxFit.contain);
+      expect(find.text('Inspect'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Root navigation rail shows About Us below Sanctum and opens blank AboutUsScreen',
+    (tester) async {
+      final seeker = AppUser(
+        uid: 'u_nav_about',
+        displayName: 'Nav_Tester',
+        email: 'nav@codex.org',
+        role: UserRole.reader,
+        createdAt: DateTime(2026),
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            firebaseReadyProvider.overrideWith((ref) => false),
+            currentUserProvider.overrideWith((ref) => Stream.value(seeker)),
+            approvedArtifactsProvider.overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+            for (final d in const [
+              ArchiveDivision.realms,
+              ArchiveDivision.groupsOfInterest,
+              ArchiveDivision.entities,
+            ])
+              liveApprovedLoreEntriesProvider(d)
+                  .overrideWith((ref) => Stream.value(const [])),
+          ],
+          child: const CodexCatalogueApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final sanctumPos = tester.getTopLeft(find.text('Sanctum'));
+      final aboutPos = tester.getTopLeft(find.text('About Us'));
+      expect(aboutPos.dy, greaterThan(sanctumPos.dy));
+
+      await tester.tap(find.text('About Us'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AboutUsScreen), findsOneWidget);
+    },
+  );
 }
 
 class _FakeCouncilFirestoreService implements FirestoreService {
@@ -2478,8 +3739,87 @@ class _FakeCouncilFirestoreService implements FirestoreService {
   final List<String> approvedLoreCodes = [];
   final List<(ArchiveDivision, String)> retractedLoreIds = [];
   final List<LoreEntry> savedLoreSubmissions = [];
+  final List<Artifact> savedArtifactSubmissions = [];
+  final List<FeaturedChapterEntry> featuredChapters = [];
+  final List<({String uid, UserRole role, int? assignedLevel})>
+  hierarchyUpdates = [];
+
+  @override
+  Future<void> updateUserHierarchy({
+    required AppUser actor,
+    required AppUser target,
+    required UserRole nextRole,
+    required int? assignedLevel,
+    String? customTitle,
+  }) async {
+    if (!actor.canAssignRole(nextRole)) {
+      throw StateError('Forbidden role');
+    }
+    if (assignedLevel != null && !actor.canAssignLevel(assignedLevel)) {
+      throw StateError('Forbidden level');
+    }
+    hierarchyUpdates.add((
+      uid: target.uid,
+      role: nextRole,
+      assignedLevel: assignedLevel,
+    ));
+  }
+
+  @override
+  Future<void> saveFeaturedChapters(List<FeaturedChapterEntry> chapters) async {
+    featuredChapters
+      ..clear()
+      ..addAll(chapters);
+  }
+
+  @override
+  Future<void> removeFeaturedChapter(
+    ArchiveDivision division,
+    String entryId,
+  ) async {
+    featuredChapters.removeWhere(
+      (f) => f.division == division && f.entryId == entryId,
+    );
+  }
   final List<Artifact> submittedArtifactRevisions = [];
   final List<String> rejectedArtifactRevisionIds = [];
+  final Map<String, Artifact> artifactsById = {};
+  final Map<String, int> votesByKey = {};
+  final Map<String, int> tpByClaimKey = {};
+  int get totalAwardedTp => tpByClaimKey.values.fold(0, (a, b) => a + b);
+
+  @override
+  Stream<Artifact?> watchArtifactById(String id) =>
+      Stream.value(artifactsById[id]);
+
+  @override
+  Stream<int> watchUserVote(String artifactId, String userId) =>
+      Stream.value(votesByKey['${artifactId}_$userId'] ?? 0);
+
+  @override
+  Future<int> castVote({
+    required String artifactId,
+    required String userId,
+    required int voteValue,
+  }) async {
+    votesByKey['${artifactId}_$userId'] = voteValue;
+    return awardTruthPointsOnce(
+      userId: userId,
+      claimKey: CodexTruthPoints.voteArtifactClaim(artifactId),
+      points: CodexTruthPoints.voteArtifact,
+    );
+  }
+
+  @override
+  Future<int> awardTruthPointsOnce({
+    required String userId,
+    required String claimKey,
+    required int points,
+  }) async {
+    if (tpByClaimKey.containsKey(claimKey)) return 0;
+    tpByClaimKey[claimKey] = points;
+    return points;
+  }
 
   @override
   Future<void> submitPublishedArtifactRevision(Artifact revised) async {
@@ -2495,6 +3835,12 @@ class _FakeCouncilFirestoreService implements FirestoreService {
   Future<String> saveLoreSubmission(LoreEntry entry) async {
     savedLoreSubmissions.add(entry);
     return 'saved_lore_1';
+  }
+
+  @override
+  Future<String> saveSubmission(Artifact artifact) async {
+    savedArtifactSubmissions.add(artifact);
+    return 'saved_art_1';
   }
 
   @override
