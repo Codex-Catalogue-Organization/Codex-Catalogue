@@ -53,6 +53,41 @@ enum ArchiveDivision {
   final String? firestoreCollection;
   final Color accentColor;
 
+  String? get codePrefix => switch (this) {
+    ArchiveDivision.artifacts => null,
+    ArchiveDivision.realms => 'RLM',
+    ArchiveDivision.groupsOfInterest => 'GOI',
+    ArchiveDivision.entities => 'ENT',
+  };
+
+  List<String> get classificationOptions => switch (this) {
+    ArchiveDivision.artifacts => const [],
+    ArchiveDivision.realms => const ['Stable', 'Fractured', 'Sealed', 'Abyssal'],
+    ArchiveDivision.groupsOfInterest => const [
+      'Allied',
+      'Neutral',
+      'Clandestine',
+      'Hostile',
+    ],
+    ArchiveDivision.entities => const [
+      'Beneficial',
+      'Harmless',
+      'Elusive',
+      'Hostile',
+    ],
+  };
+
+  String formatNumberCode(int number) {
+    final fourDigit = Artifact.formatFourDigitNumber(number);
+    return codePrefix != null ? '$codePrefix-$fourDigit' : fourDigit;
+  }
+
+  static int? parseEntryNumber(String? entryCode) {
+    if (entryCode == null) return null;
+    final match = RegExp(r'(\d+)$').firstMatch(entryCode.trim());
+    return match == null ? null : int.tryParse(match.group(1)!);
+  }
+
   String get originFieldLabel => switch (this) {
     ArchiveDivision.artifacts => 'Historical Origin',
     ArchiveDivision.realms => 'Planar Coordinate',
@@ -87,6 +122,7 @@ class LoreEntry {
   const LoreEntry({
     required this.id,
     required this.division,
+    this.entryNumber,
     required this.entryCode,
     required this.title,
     required this.classification,
@@ -94,6 +130,10 @@ class LoreEntry {
     required this.summary,
     required this.dossierContent,
     this.attributes = const {},
+    this.memorandums = const [],
+    this.hasPendingRevision = false,
+    this.pendingRevision,
+    this.authorId,
     this.status = ArtifactStatus.approved,
     this.isOfficialCanon = false,
     this.isSeedEntry = false,
@@ -102,6 +142,7 @@ class LoreEntry {
 
   final String id;
   final ArchiveDivision division;
+  final int? entryNumber;
   final String entryCode;
   final String title;
   final String classification;
@@ -109,10 +150,29 @@ class LoreEntry {
   final String summary;
   final String dossierContent;
   final Map<String, String> attributes;
+  final List<String> memorandums;
+  final bool hasPendingRevision;
+  final Map<String, dynamic>? pendingRevision;
+  final String? authorId;
   final ArtifactStatus status;
   final bool isOfficialCanon;
   final bool isSeedEntry;
   final DateTime updatedAt;
+
+  int? get resolvedNumber =>
+      entryNumber ?? ArchiveDivision.parseEntryNumber(entryCode);
+
+  static int nextIncrementalNumber(Iterable<LoreEntry> approvedEntries) =>
+      Artifact.nextAvailableNumber(approvedEntries.map((e) => e.resolvedNumber));
+
+  static Map<String, int> computeApprovedReindex(
+    Iterable<LoreEntry> remainingApproved,
+  ) => Artifact.computeSequentialReindex(
+    remainingApproved,
+    idOf: (e) => e.id,
+    numberOf: (e) => e.resolvedNumber,
+    updatedAtOf: (e) => e.updatedAt,
+  );
 
   String get formattedHeader => '[$entryCode] · $title';
 
@@ -147,6 +207,8 @@ class LoreEntry {
   LoreEntry copyWith({
     String? id,
     ArchiveDivision? division,
+    int? entryNumber,
+    bool clearEntryNumber = false,
     String? entryCode,
     String? title,
     String? classification,
@@ -154,6 +216,11 @@ class LoreEntry {
     String? summary,
     String? dossierContent,
     Map<String, String>? attributes,
+    List<String>? memorandums,
+    bool? hasPendingRevision,
+    Map<String, dynamic>? pendingRevision,
+    bool clearPendingRevision = false,
+    String? authorId,
     ArtifactStatus? status,
     bool? isOfficialCanon,
     bool? isSeedEntry,
@@ -161,6 +228,7 @@ class LoreEntry {
   }) => LoreEntry(
     id: id ?? this.id,
     division: division ?? this.division,
+    entryNumber: clearEntryNumber ? null : (entryNumber ?? this.entryNumber),
     entryCode: entryCode ?? this.entryCode,
     title: title ?? this.title,
     classification: classification ?? this.classification,
@@ -168,6 +236,12 @@ class LoreEntry {
     summary: summary ?? this.summary,
     dossierContent: dossierContent ?? this.dossierContent,
     attributes: attributes ?? this.attributes,
+    memorandums: memorandums ?? this.memorandums,
+    hasPendingRevision: hasPendingRevision ?? this.hasPendingRevision,
+    pendingRevision: clearPendingRevision
+        ? null
+        : (pendingRevision ?? this.pendingRevision),
+    authorId: authorId ?? this.authorId,
     status: status ?? this.status,
     isOfficialCanon: isOfficialCanon ?? this.isOfficialCanon,
     isSeedEntry: isSeedEntry ?? this.isSeedEntry,
@@ -175,6 +249,7 @@ class LoreEntry {
   );
 
   Map<String, dynamic> toMap() => {
+    if (entryNumber != null) 'entryNumber': entryNumber,
     'entryCode': entryCode,
     'title': title,
     'classification': classification,
@@ -182,6 +257,10 @@ class LoreEntry {
     'summary': summary,
     'dossierContent': dossierContent,
     'attributes': attributes,
+    'memorandums': memorandums,
+    'hasPendingRevision': hasPendingRevision,
+    if (pendingRevision != null) 'pendingRevision': pendingRevision,
+    if (authorId != null) 'authorId': authorId,
     'status': status.firestoreValue,
     'isOfficialCanon': isOfficialCanon,
     'updatedAt': Timestamp.fromDate(updatedAt),
@@ -192,6 +271,36 @@ class LoreEntry {
     'id': id,
     'updatedAt': updatedAt.toIso8601String(),
   };
+
+  Map<String, dynamic> toRevisionPayload() => {
+    'title': title,
+    'classification': classification,
+    'originOrDomain': originOrDomain,
+    'summary': summary,
+    'dossierContent': dossierContent,
+    'attributes': attributes,
+    'memorandums': memorandums,
+  };
+
+  LoreEntry withPendingRevision() {
+    final rev = pendingRevision;
+    if (!hasPendingRevision || rev == null) return this;
+    final rawAttrs = rev['attributes'];
+    final parsedAttrs = rawAttrs is Map
+        ? rawAttrs.map((k, v) => MapEntry(k.toString(), v.toString()))
+        : attributes;
+    return copyWith(
+      title: (rev['title'] as String?) ?? title,
+      classification: (rev['classification'] as String?) ?? classification,
+      originOrDomain: (rev['originOrDomain'] as String?) ?? originOrDomain,
+      summary: (rev['summary'] as String?) ?? summary,
+      dossierContent: (rev['dossierContent'] as String?) ?? dossierContent,
+      attributes: parsedAttrs,
+      memorandums: rev.containsKey('memorandums')
+          ? Artifact.parseMemorandums(rev['memorandums'])
+          : memorandums,
+    );
+  }
 
   factory LoreEntry.fromMap(
     String id,
@@ -208,17 +317,26 @@ class LoreEntry {
     final parsedAttrs = rawAttrs is Map
         ? rawAttrs.map((k, v) => MapEntry(k.toString(), v.toString()))
         : const <String, String>{};
+    final entryCode = (map['entryCode'] as String?) ?? '---';
+    final parsedNum =
+        (map['entryNumber'] as num?)?.toInt() ??
+        ArchiveDivision.parseEntryNumber(entryCode);
 
     return LoreEntry(
       id: id,
       division: division,
-      entryCode: (map['entryCode'] as String?) ?? '---',
+      entryNumber: parsedNum,
+      entryCode: entryCode,
       title: (map['title'] as String?) ?? 'Untitled Dossier',
       classification: (map['classification'] as String?) ?? 'Veiled',
       originOrDomain: (map['originOrDomain'] as String?) ?? 'Uncharted',
       summary: (map['summary'] as String?) ?? '',
       dossierContent: (map['dossierContent'] as String?) ?? '',
       attributes: parsedAttrs,
+      memorandums: Artifact.parseMemorandums(map['memorandums']),
+      hasPendingRevision: (map['hasPendingRevision'] as bool?) ?? false,
+      pendingRevision: Artifact.parseRevisionMap(map['pendingRevision']),
+      authorId: map['authorId'] as String?,
       status: ArtifactStatus.fromString(map['status'] as String?),
       isOfficialCanon: (map['isOfficialCanon'] as bool?) ?? false,
       isSeedEntry: false,

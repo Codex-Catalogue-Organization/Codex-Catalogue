@@ -6,13 +6,19 @@ import '../../models/lore_entry.dart';
 import '../../providers/codex_providers.dart';
 import '../../widgets/codex_ambient_shell.dart';
 import '../../widgets/codex_components.dart';
+import '../../widgets/codex_memorandums_list.dart';
 import '../../widgets/codex_rich_text.dart';
 import 'codex_link_navigator.dart';
 
 class LoreEntryDetailScreen extends ConsumerWidget {
-  const LoreEntryDetailScreen({super.key, required this.entry});
+  const LoreEntryDetailScreen({
+    super.key,
+    required this.entry,
+    this.previewPendingRevision = false,
+  });
 
   final LoreEntry entry;
+  final bool previewPendingRevision;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -33,7 +39,10 @@ class LoreEntryDetailScreen extends ConsumerWidget {
         stream: liveStream,
         initialData: entry,
         builder: (context, snap) {
-          final current = snap.data ?? entry;
+          final rawCurrent = snap.data ?? entry;
+          final current = previewPendingRevision
+              ? rawCurrent.withPendingRevision()
+              : rawCurrent;
           final p = context.codex;
           final classColor = current.classificationColor;
           final orderedKeys = _orderedAttributeKeys(current);
@@ -235,6 +244,10 @@ class LoreEntryDetailScreen extends ConsumerWidget {
                                       ),
                                   ],
                                 ),
+                              ),
+                              CodexMemorandumsList(
+                                memorandums: current.memorandums,
+                                accentColor: current.division.accentColor,
                               ),
                             ],
                           ),

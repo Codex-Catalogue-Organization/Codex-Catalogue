@@ -4,7 +4,7 @@ final kSeedRealms = <LoreEntry>[
   LoreEntry(
     id: 'seed_rlm_001',
     division: ArchiveDivision.realms,
-    entryCode: 'RLM-001',
+    entryCode: 'RLM-0001',
     title: 'The Ashen Meridian',
     classification: 'Fractured',
     originOrDomain: 'Outer Veil · Layer III',
@@ -27,7 +27,7 @@ final kSeedRealms = <LoreEntry>[
   LoreEntry(
     id: 'seed_rlm_002',
     division: ArchiveDivision.realms,
-    entryCode: 'RLM-002',
+    entryCode: 'RLM-0002',
     title: 'The Glass Atrium of Alexandria',
     classification: 'Sealed',
     originOrDomain: 'Sub-Temporal Echo · Mediterranean',
@@ -49,7 +49,7 @@ final kSeedRealms = <LoreEntry>[
   LoreEntry(
     id: 'seed_rlm_003',
     division: ArchiveDivision.realms,
-    entryCode: 'RLM-003',
+    entryCode: 'RLM-0003',
     title: 'The Sunken Choir of Piraeus',
     classification: 'Abyssal',
     originOrDomain: 'Aegean Trench · Depth IV',
@@ -74,7 +74,7 @@ final kSeedGroupsOfInterest = <LoreEntry>[
   LoreEntry(
     id: 'seed_goi_001',
     division: ArchiveDivision.groupsOfInterest,
-    entryCode: 'GOI-001',
+    entryCode: 'GOI-0001',
     title: 'The Order of the Unblinking Thread',
     classification: 'Clandestine',
     originOrDomain: 'Mediterranean & Near East',
@@ -96,7 +96,7 @@ final kSeedGroupsOfInterest = <LoreEntry>[
   LoreEntry(
     id: 'seed_goi_002',
     division: ArchiveDivision.groupsOfInterest,
-    entryCode: 'GOI-002',
+    entryCode: 'GOI-0002',
     title: 'The Brass Consistory',
     classification: 'Hostile',
     originOrDomain: 'European Auction Circuits',
@@ -118,7 +118,7 @@ final kSeedGroupsOfInterest = <LoreEntry>[
   LoreEntry(
     id: 'seed_goi_003',
     division: ArchiveDivision.groupsOfInterest,
-    entryCode: 'GOI-003',
+    entryCode: 'GOI-0003',
     title: 'Keepers of the Salt Lantern',
     classification: 'Allied',
     originOrDomain: 'Red Sea & Nile Delta',
@@ -143,7 +143,7 @@ final kSeedEntities = <LoreEntry>[
   LoreEntry(
     id: 'seed_ent_001',
     division: ArchiveDivision.entities,
-    entryCode: 'ENT-001',
+    entryCode: 'ENT-0001',
     title: 'The Lantern-Bearer of Kemet',
     classification: 'Elusive',
     originOrDomain: 'Ashen Meridian / Nile Ruins',
@@ -165,7 +165,7 @@ final kSeedEntities = <LoreEntry>[
   LoreEntry(
     id: 'seed_ent_002',
     division: ArchiveDivision.entities,
-    entryCode: 'ENT-002',
+    entryCode: 'ENT-0002',
     title: 'The Choir-Moth of Delphi',
     classification: 'Beneficial',
     originOrDomain: 'Mount Parnassus Fissures',
@@ -187,7 +187,7 @@ final kSeedEntities = <LoreEntry>[
   LoreEntry(
     id: 'seed_ent_003',
     division: ArchiveDivision.entities,
-    entryCode: 'ENT-003',
+    entryCode: 'ENT-0003',
     title: 'The Ink-Drinker',
     classification: 'Hostile',
     originOrDomain: 'Sub-Vault Corridors & Unsealed Folios',

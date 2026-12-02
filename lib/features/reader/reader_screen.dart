@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
 
@@ -12,14 +13,22 @@ import '../../models/artifact.dart';
 import '../../providers/codex_providers.dart';
 import '../../widgets/codex_ambient_shell.dart';
 import '../../widgets/codex_components.dart';
+import '../../widgets/codex_memorandums_list.dart';
 import '../../widgets/codex_rich_text.dart';
 import '../archive/codex_link_navigator.dart';
 import '../transcribe/transcribe_screen.dart';
 
 class ReaderScreen extends ConsumerStatefulWidget {
-  const ReaderScreen({super.key, required this.artifact});
+  const ReaderScreen({
+    super.key,
+    required this.artifact,
+    this.backLabel = '‹ Archive',
+    this.previewPendingRevision = false,
+  });
 
   final Artifact artifact;
+  final String backLabel;
+  final bool previewPendingRevision;
 
   @override
   ConsumerState<ReaderScreen> createState() => _ReaderScreenState();
@@ -48,7 +57,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
         stream: liveArtifactStream,
         initialData: widget.artifact,
         builder: (context, snap) {
-          final art = snap.data ?? widget.artifact;
+          final rawArt = snap.data ?? widget.artifact;
+          final art =
+              widget.previewPendingRevision ? rawArt.withPendingRevision() : rawArt;
           final p = context.codex;
           final vaultEntry = vaultMap[art.id];
           final isBookmarked = vaultEntry?.isBookmarked ?? false;
@@ -76,7 +87,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                                     MainAxisAlignment.spaceBetween,
                                 children: [
                                   CodexIconPillButton(
-                                    label: '‹ Archive',
+                                    label: widget.backLabel,
                                     onTap: () => Navigator.of(context).pop(),
                                   ),
                                   Row(
@@ -141,8 +152,15 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                                   onLinkTap: (link) =>
                                       navigateToCodexLog(context, ref, link),
                                 ),
-                              const SizedBox(height: 16),
-                              _VoteBar(artifact: art, userId: user?.uid),
+                              CodexMemorandumsList(
+                                memorandums: art.memorandums,
+                                accentColor: art.anomalyClass.color,
+                              ),
+                              if (art.status == ArtifactStatus.approved &&
+                                  !widget.previewPendingRevision) ...[
+                                const SizedBox(height: 16),
+                                _VoteBar(artifact: art, userId: user?.uid),
+                              ],
                             ],
                           ),
                         ),
@@ -246,6 +264,13 @@ class _DossierHeaderCard extends StatelessWidget {
           _DossierRow(label: 'Origin', value: artifact.historicalOrigin),
           const SizedBox(height: 4),
           _DossierRow(label: 'Catalogued by', value: artifact.clairvoyanceName),
+          if (artifact.status != ArtifactStatus.approved) ...[
+            const SizedBox(height: 4),
+            _DossierRow(
+              label: 'Status',
+              value: artifact.status.displayLabel,
+            ),
+          ],
         ],
       ),
     );
@@ -395,7 +420,34 @@ class _RelicVisualFrame extends StatelessWidget {
     }
 
     final url = artifact.primaryImageUrl;
-    if (url == null) return const CorruptedVisionFallback();
+    if (url == null) {
+      final staged = artifact.stagedImageBase64;
+      if (staged != null && staged.isNotEmpty) {
+        try {
+          final bytes = base64Decode(staged);
+          return ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: Container(
+              height: 150,
+              decoration: BoxDecoration(
+                border: Border.all(color: p.accent),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Image.memory(
+                bytes,
+                height: 150,
+                width: double.infinity,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => const CorruptedVisionFallback(),
+              ),
+            ),
+          );
+        } catch (_) {
+          return const CorruptedVisionFallback();
+        }
+      }
+      return const CorruptedVisionFallback();
+    }
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(6),

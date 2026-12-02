@@ -8,11 +8,13 @@ import '../../core/markup/codex_markup_controller.dart';
 import '../../core/theme/codex_theme.dart';
 import '../../core/theme/codex_tokens.dart';
 import '../../models/artifact.dart';
+import '../../models/lore_entry.dart';
 import '../../providers/codex_providers.dart';
 import '../../widgets/codex_ambient_shell.dart';
 import '../../widgets/codex_components.dart';
 import '../auth/auth_screen.dart';
 import 'widgets/chapter_composer.dart';
+import 'widgets/memorandum_editor_section.dart';
 
 class TranscribeScreen extends ConsumerStatefulWidget {
   const TranscribeScreen({super.key});
@@ -29,6 +31,20 @@ class _TranscribeScreenState extends ConsumerState<TranscribeScreen> {
     final p = context.codex;
     final user = ref.watch(currentUserProvider).valueOrNull;
     final submissionsAsync = ref.watch(authorSubmissionsProvider);
+    final realmSubs =
+        ref.watch(authorLoreSubmissionsProvider(ArchiveDivision.realms)).valueOrNull ??
+        const <LoreEntry>[];
+    final goiSubs =
+        ref
+            .watch(
+              authorLoreSubmissionsProvider(ArchiveDivision.groupsOfInterest),
+            )
+            .valueOrNull ??
+        const <LoreEntry>[];
+    final entitySubs =
+        ref.watch(authorLoreSubmissionsProvider(ArchiveDivision.entities)).valueOrNull ??
+        const <LoreEntry>[];
+    final allLoreSubs = [...realmSubs, ...goiSubs, ...entitySubs];
 
     if (user == null) {
       return Padding(
@@ -144,15 +160,22 @@ class _TranscribeScreenState extends ConsumerState<TranscribeScreen> {
                 builder: (context) {
                   final filtered = _statusFilter == null
                       ? value
-                      : value.where((a) => a.status == _statusFilter).toList();
-                  if (filtered.isEmpty) {
+                      : value
+                            .where((a) => a.status == _statusFilter)
+                            .toList();
+                  final filteredLore = _statusFilter == null
+                      ? allLoreSubs
+                      : allLoreSubs
+                            .where((e) => e.status == _statusFilter)
+                            .toList();
+                  if (filtered.isEmpty && filteredLore.isEmpty) {
                     return Center(
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 420),
                         child: CodexSectionCard(
                           padding: const EdgeInsets.all(22),
                           child: Text(
-                            value.isEmpty
+                            value.isEmpty && allLoreSubs.isEmpty
                                 ? 'No transcriptions submitted yet. Tap ＋ New to open the Clairvoyance Studio.'
                                 : 'No transcriptions match this status filter.',
                             textAlign: TextAlign.center,
@@ -163,15 +186,96 @@ class _TranscribeScreenState extends ConsumerState<TranscribeScreen> {
                     );
                   }
 
+                  final combinedCount = filtered.length + filteredLore.length;
                   return ListView.separated(
                     padding: const EdgeInsets.only(bottom: 24),
-                    itemCount: filtered.length,
+                    itemCount: combinedCount,
                     separatorBuilder: (_, _) => const SizedBox(height: 10),
                     itemBuilder: (ctx, i) {
+                      if (i >= filtered.length) {
+                        final lore = filteredLore[i - filtered.length];
+                        final statusText = lore.hasPendingRevision
+                            ? '${lore.status.displayLabel} · Revision pending'
+                            : lore.status.displayLabel;
+                        final codePrefix = lore.status == ArtifactStatus.approved
+                            ? '[${lore.entryCode}] · '
+                            : '';
+                        return CodexSectionCard(
+                          padding: const EdgeInsets.all(13),
+                          glowColor: lore.classificationColor,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Text(
+                                    lore.division.glyph,
+                                    style: CodexTypography.chip(
+                                      lore.division.accentColor,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      lore.title,
+                                      style: CodexTypography.cardTitle(
+                                        p.textPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: p.pillSurface,
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      statusText,
+                                      style: CodexTypography.badge(
+                                        lore.status == ArtifactStatus.approved &&
+                                                !lore.hasPendingRevision
+                                            ? AnomalyClass.beneficial.color
+                                            : p.accent,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                '$codePrefix${lore.division.label} · ${lore.classification} · ${lore.originOrDomain}',
+                                style: CodexTypography.metadata(p.textMuted),
+                              ),
+                              const SizedBox(height: 10),
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: CodexIconPillButton(
+                                  label: lore.status == ArtifactStatus.approved
+                                      ? 'Edit'
+                                      : 'Edit',
+                                  onTap: () => Navigator.of(ctx).push(
+                                    buildCodexSlideRoute(
+                                      StudioWizardScreen(
+                                        initialLoreEntry: lore,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }
                       final item = filtered[i];
-                      final canEdit =
-                          item.status != ArtifactStatus.approved ||
-                          item.isFlagged;
+                      final statusText = item.hasPendingRevision
+                          ? '${item.status.displayLabel} · Revision pending'
+                          : item.status.displayLabel;
+                      final codePrefix = item.status == ArtifactStatus.approved
+                          ? '[${item.numberCode}] · '
+                          : '';
                       return CodexSectionCard(
                         padding: const EdgeInsets.all(13),
                         glowColor: item.anomalyClass.color,
@@ -207,9 +311,10 @@ class _TranscribeScreenState extends ConsumerState<TranscribeScreen> {
                                     borderRadius: BorderRadius.circular(999),
                                   ),
                                   child: Text(
-                                    item.status.displayLabel,
+                                    statusText,
                                     style: CodexTypography.badge(
-                                      item.status == ArtifactStatus.approved
+                                      item.status == ArtifactStatus.approved &&
+                                              !item.hasPendingRevision
                                           ? AnomalyClass.beneficial.color
                                           : p.accent,
                                     ),
@@ -219,23 +324,21 @@ class _TranscribeScreenState extends ConsumerState<TranscribeScreen> {
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              '${item.anomalyClass.label} · ${item.historicalOrigin}',
+                              '$codePrefix${item.anomalyClass.label} · ${item.historicalOrigin}',
                               style: CodexTypography.metadata(p.textMuted),
                             ),
-                            if (canEdit) ...[
-                              const SizedBox(height: 10),
-                              Align(
-                                alignment: Alignment.centerRight,
-                                child: CodexIconPillButton(
-                                  label: 'Edit',
-                                  onTap: () => Navigator.of(ctx).push(
-                                    buildCodexSlideRoute(
-                                      StudioWizardScreen(initialArtifact: item),
-                                    ),
+                            const SizedBox(height: 10),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: CodexIconPillButton(
+                                label: 'Edit',
+                                onTap: () => Navigator.of(ctx).push(
+                                  buildCodexSlideRoute(
+                                    StudioWizardScreen(initialArtifact: item),
                                   ),
                                 ),
                               ),
-                            ],
+                            ),
                           ],
                         ),
                       );
@@ -259,43 +362,119 @@ class _TranscribeScreenState extends ConsumerState<TranscribeScreen> {
 }
 
 class StudioWizardScreen extends ConsumerStatefulWidget {
-  const StudioWizardScreen({super.key, this.initialArtifact});
+  const StudioWizardScreen({
+    super.key,
+    this.initialArtifact,
+    this.initialLoreEntry,
+    this.initialDivision,
+  });
 
   final Artifact? initialArtifact;
+  final LoreEntry? initialLoreEntry;
+  final ArchiveDivision? initialDivision;
 
   @override
   ConsumerState<StudioWizardScreen> createState() => _StudioWizardScreenState();
 }
 
 class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
+  late ArchiveDivision _division;
   late final TextEditingController _titleCtrl;
   late final TextEditingController _eraCtrl;
   late final TextEditingController _descriptionCtrl;
   late final TextEditingController _recoveryCtrl;
   late final CodexMarkupEditingController _chapterCtrl;
+  late Map<String, TextEditingController> _attributeCtrls;
+  late List<TextEditingController> _memorandumCtrls;
   AnomalyClass? _anomalyClass;
+  String? _loreClassification;
   String? _stagedBase64;
   late List<ArtifactSection> _sectionOrder;
   String? _validationError;
   bool _submitting = false;
 
+  bool get _isPublishedRevision =>
+      (widget.initialArtifact?.status == ArtifactStatus.approved) ||
+      (widget.initialLoreEntry?.status == ArtifactStatus.approved);
+
   @override
   void initState() {
     super.initState();
-    final init = widget.initialArtifact;
-    _titleCtrl = TextEditingController(text: init?.title ?? '');
-    _eraCtrl = TextEditingController(text: init?.historicalOrigin ?? '');
-    _descriptionCtrl = TextEditingController(text: init?.description ?? '');
+    final initArt = widget.initialArtifact?.withPendingRevision();
+    final initLore = widget.initialLoreEntry?.withPendingRevision();
+    _division =
+        initLore?.division ??
+        (initArt != null
+            ? ArchiveDivision.artifacts
+            : (widget.initialDivision ?? ArchiveDivision.artifacts));
+    _titleCtrl = TextEditingController(
+      text: initLore?.title ?? initArt?.title ?? '',
+    );
+    _eraCtrl = TextEditingController(
+      text: initLore?.originOrDomain ?? initArt?.historicalOrigin ?? '',
+    );
+    _descriptionCtrl = TextEditingController(
+      text: initLore?.summary ?? initArt?.description ?? '',
+    );
     _recoveryCtrl = TextEditingController(
-      text: init?.adventurerRecoveryNote ?? '',
+      text: initArt?.adventurerRecoveryNote ?? '',
     );
     _chapterCtrl = CodexMarkupEditingController(
-      text: init?.chapterContent ?? '',
+      text: initLore?.dossierContent ?? initArt?.chapterContent ?? '',
     );
-    _anomalyClass = init?.anomalyClass;
-    _stagedBase64 = init?.stagedImageBase64;
-    _sectionOrder = List.of(init?.sectionOrder ?? kDefaultArtifactSectionOrder);
-    if (init == null) _restoreLocalDraft();
+    _anomalyClass = initArt?.anomalyClass;
+    _loreClassification = initLore?.classification;
+    _stagedBase64 = initArt?.stagedImageBase64;
+    _sectionOrder = List.of(
+      initArt?.sectionOrder ?? kDefaultArtifactSectionOrder,
+    );
+    _attributeCtrls = _buildAttributeCtrls(
+      _division,
+      initLore?.attributes ?? const {},
+    );
+    final seedMemos =
+        initLore?.memorandums ?? initArt?.memorandums ?? const <String>[];
+    _memorandumCtrls = [
+      for (final memo in seedMemos) TextEditingController(text: memo),
+    ];
+    if (initArt == null && initLore == null) _restoreLocalDraft();
+  }
+
+  void _addMemorandum() {
+    setState(() => _memorandumCtrls.add(TextEditingController()));
+  }
+
+  void _removeMemorandum(int index) {
+    if (index < 0 || index >= _memorandumCtrls.length) return;
+    final removed = _memorandumCtrls.removeAt(index);
+    removed.dispose();
+    setState(() {});
+  }
+
+  List<String> _collectedMemorandums() => _memorandumCtrls
+      .map((c) => c.text.trim())
+      .where((text) => text.isNotEmpty)
+      .toList();
+
+  Map<String, TextEditingController> _buildAttributeCtrls(
+    ArchiveDivision division,
+    Map<String, String> seed,
+  ) => {
+    for (final key in division.attributeKeys)
+      key: TextEditingController(text: seed[key] ?? ''),
+  };
+
+  void _selectDivision(ArchiveDivision next) {
+    if (_division == next) return;
+    for (final c in _attributeCtrls.values) {
+      c.dispose();
+    }
+    setState(() {
+      _division = next;
+      _loreClassification = null;
+      _validationError = null;
+      _attributeCtrls = _buildAttributeCtrls(next, const {});
+    });
   }
 
   Future<void> _restoreLocalDraft() async {
@@ -317,6 +496,15 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
       if (rawOrder is List) {
         _sectionOrder = List.of(ArtifactSection.normalizeOrder(rawOrder));
       }
+      final rawMemos = Artifact.parseMemorandums(draft['memorandums']);
+      if (rawMemos.isNotEmpty) {
+        for (final c in _memorandumCtrls) {
+          c.dispose();
+        }
+        _memorandumCtrls = [
+          for (final m in rawMemos) TextEditingController(text: m),
+        ];
+      }
     });
   }
 
@@ -327,23 +515,43 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
     _descriptionCtrl.dispose();
     _recoveryCtrl.dispose();
     _chapterCtrl.dispose();
+    for (final c in _attributeCtrls.values) {
+      c.dispose();
+    }
+    for (final c in _memorandumCtrls) {
+      c.dispose();
+    }
     super.dispose();
   }
 
   bool _validateForm() {
     String? error;
-    if (_titleCtrl.text.trim().isEmpty) {
-      error = 'Enter an artifact title.';
-    } else if (_anomalyClass == null) {
-      error = 'Select an anomaly class.';
-    } else if (_eraCtrl.text.trim().isEmpty) {
-      error = 'Enter an era, time, or place of origin.';
-    } else if (_descriptionCtrl.text.trim().isEmpty) {
-      error = 'Enter a short description of what is recorded in the logs.';
-    } else if (_recoveryCtrl.text.trim().isEmpty) {
-      error = 'Enter the Adventurer recovery log.';
-    } else if (_chapterCtrl.text.trim().isEmpty) {
-      error = 'Write the Discoverer POV chapter.';
+    if (_division == ArchiveDivision.artifacts) {
+      if (_titleCtrl.text.trim().isEmpty) {
+        error = 'Enter an artifact title.';
+      } else if (_anomalyClass == null) {
+        error = 'Select an anomaly class.';
+      } else if (_eraCtrl.text.trim().isEmpty) {
+        error = 'Enter an era, time, or place of origin.';
+      } else if (_descriptionCtrl.text.trim().isEmpty) {
+        error = 'Enter a short description of what is recorded in the logs.';
+      } else if (_recoveryCtrl.text.trim().isEmpty) {
+        error = 'Enter the Adventurer recovery log.';
+      } else if (_chapterCtrl.text.trim().isEmpty) {
+        error = 'Write the Discoverer POV chapter.';
+      }
+    } else {
+      if (_titleCtrl.text.trim().isEmpty) {
+        error = 'Enter a ${_division.label.toLowerCase()} title.';
+      } else if ((_loreClassification ?? '').trim().isEmpty) {
+        error = 'Select a classification.';
+      } else if (_eraCtrl.text.trim().isEmpty) {
+        error = 'Enter ${_division.originFieldLabel.toLowerCase()}.';
+      } else if (_descriptionCtrl.text.trim().isEmpty) {
+        error = 'Enter a short summary.';
+      } else if (_chapterCtrl.text.trim().isEmpty) {
+        error = 'Write the full dossier entry.';
+      }
     }
     setState(() => _validationError = error);
     return error == null;
@@ -372,6 +580,7 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
       'era': _eraCtrl.text.trim(),
       'stagedBase64': _stagedBase64,
       'sectionOrder': _sectionOrder.map((s) => s.key).toList(),
+      'memorandums': _collectedMemorandums(),
     });
     if (mounted) showCodexToast(context, 'Draft saved on this device');
   }
@@ -383,30 +592,84 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
 
     setState(() => _submitting = true);
     try {
-      final artifact = Artifact(
-        id: widget.initialArtifact?.id ?? '',
-        artifactNumber: widget.initialArtifact?.artifactNumber,
-        title: _titleCtrl.text.trim(),
-        description: _descriptionCtrl.text.trim(),
-        anomalyClass: _anomalyClass ?? AnomalyClass.cursed,
-        historicalOrigin: _eraCtrl.text.trim(),
-        discovererPerspective: 'First-hand Discoverer Account',
-        adventurerRecoveryNote: _recoveryCtrl.text.trim(),
-        clairvoyanceName: user.displayName,
-        chapterContent: _chapterCtrl.text.trim(),
-        imageUrls: widget.initialArtifact?.imageUrls ?? const [],
-        stagedImageBase64: _stagedBase64,
-        sectionOrder: List.unmodifiable(_sectionOrder),
-        authorId: user.uid,
-        status: ArtifactStatus.pending,
-        visibility: ArtifactVisibility.public,
-        updatedAt: DateTime.now(),
-      );
+      final fs = ref.read(firestoreServiceProvider);
+      final memos = _collectedMemorandums();
+      if (_division == ArchiveDivision.artifacts) {
+        final baseArt = widget.initialArtifact;
+        final artifact = Artifact(
+          id: baseArt?.id ?? '',
+          artifactNumber: baseArt?.artifactNumber,
+          title: _titleCtrl.text.trim(),
+          description: _descriptionCtrl.text.trim(),
+          anomalyClass: _anomalyClass ?? AnomalyClass.cursed,
+          historicalOrigin: _eraCtrl.text.trim(),
+          discovererPerspective: 'First-hand Discoverer Account',
+          adventurerRecoveryNote: _recoveryCtrl.text.trim(),
+          clairvoyanceName: baseArt?.clairvoyanceName ?? user.displayName,
+          chapterContent: _chapterCtrl.text.trim(),
+          imageUrls: baseArt?.imageUrls ?? const [],
+          stagedImageBase64: _stagedBase64,
+          sectionOrder: List.unmodifiable(_sectionOrder),
+          memorandums: memos,
+          authorId: baseArt?.authorId ?? user.uid,
+          status: baseArt?.status ?? ArtifactStatus.pending,
+          visibility: baseArt?.visibility ?? ArtifactVisibility.public,
+          isOfficialCanon: baseArt?.isOfficialCanon ?? false,
+          upvotes: baseArt?.upvotes ?? 0,
+          downvotes: baseArt?.downvotes ?? 0,
+          downvoteThreshold: baseArt?.downvoteThreshold ?? -10,
+          updatedAt: DateTime.now(),
+        );
 
-      await ref.read(firestoreServiceProvider).saveSubmission(artifact);
-      await ref.read(vaultLocalServiceProvider).clearLocalDraft();
+        if (_isPublishedRevision) {
+          await fs.submitPublishedArtifactRevision(artifact);
+        } else {
+          await fs.saveSubmission(artifact.copyWith(status: ArtifactStatus.pending));
+          await ref.read(vaultLocalServiceProvider).clearLocalDraft();
+        }
+      } else {
+        final baseLore = widget.initialLoreEntry;
+        final attrs = <String, String>{};
+        _attributeCtrls.forEach((key, ctrl) {
+          final v = ctrl.text.trim();
+          if (v.isNotEmpty) attrs[key] = v;
+        });
+        final entry = LoreEntry(
+          id: baseLore?.id ?? '',
+          division: _division,
+          entryNumber: baseLore?.entryNumber,
+          entryCode: baseLore?.entryCode ?? 'PENDING',
+          title: _titleCtrl.text.trim(),
+          classification: _loreClassification!.trim(),
+          originOrDomain: _eraCtrl.text.trim(),
+          summary: _descriptionCtrl.text.trim(),
+          dossierContent: _chapterCtrl.text.trim(),
+          attributes: attrs,
+          memorandums: memos,
+          authorId: baseLore?.authorId ?? user.uid,
+          status: baseLore?.status ?? ArtifactStatus.pending,
+          isOfficialCanon: baseLore?.isOfficialCanon ?? false,
+          updatedAt: DateTime.now(),
+        );
+        if (_isPublishedRevision) {
+          await fs.submitPublishedLoreRevision(entry);
+        } else {
+          await fs.saveLoreSubmission(
+            entry.copyWith(
+              status: ArtifactStatus.pending,
+              isOfficialCanon: false,
+            ),
+          );
+        }
+      }
+
       if (!mounted) return;
-      showCodexToast(context, 'Submitted for review');
+      showCodexToast(
+        context,
+        _isPublishedRevision
+            ? 'Revision submitted for Council review'
+            : 'Submitted for review',
+      );
       Navigator.of(context).pop();
     } catch (e) {
       if (!mounted) return;
@@ -487,6 +750,7 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
   @override
   Widget build(BuildContext context) {
     final p = context.codex;
+    ref.watch(currentUserProvider);
     final eraSuggestions = _buildEraSuggestions();
     final baseFontSize = ref.watch(readerFontSizeProvider);
 
@@ -514,7 +778,10 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                widget.initialArtifact != null
+                                _isPublishedRevision
+                                    ? 'SUBMIT REVISION'
+                                    : (widget.initialArtifact != null ||
+                                          widget.initialLoreEntry != null)
                                     ? 'REVISE TRANSCRIPTION'
                                     : 'NEW TRANSCRIPTION',
                                 style: CodexTypography.screenTitle(
@@ -522,7 +789,9 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
                                 ).copyWith(letterSpacing: 1.4),
                               ),
                               Text(
-                                'Set identity, dynamic era, and arrange dossier sections freely',
+                                _isPublishedRevision
+                                    ? 'Live published version stays active until Council approves your edits'
+                                    : 'Set identity, dynamic era, and arrange dossier sections freely',
                                 style: CodexTypography.metadata(p.textMuted),
                               ),
                             ],
@@ -531,53 +800,130 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
                       ],
                     ),
                     const SizedBox(height: 16),
-                    _IdentityCard(
-                      titleCtrl: _titleCtrl,
-                      eraCtrl: _eraCtrl,
-                      anomalyClass: _anomalyClass,
-                      eraSuggestions: eraSuggestions,
-                      onSelectClass: (c) => setState(() => _anomalyClass = c),
-                      onSelectEraSuggestion: (era) => setState(() {
-                        _eraCtrl.text = era;
-                      }),
-                      onEraChanged: () => setState(() {}),
-                    ),
-                    const SizedBox(height: 14),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'DOSSIER SECTION ORDER',
-                            style: CodexTypography.artifactId(p.accent),
+                    if (widget.initialArtifact == null &&
+                        widget.initialLoreEntry == null) ...[
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final div in ArchiveDivision.values)
+                            CodexChip(
+                              label: '${div.glyph} ${div.label}',
+                              selected: _division == div,
+                              dotColor: div.accentColor,
+                              onTap: () => _selectDivision(div),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                    ],
+                    if (_division == ArchiveDivision.artifacts) ...[
+                      _IdentityCard(
+                        titleCtrl: _titleCtrl,
+                        eraCtrl: _eraCtrl,
+                        anomalyClass: _anomalyClass,
+                        eraSuggestions: eraSuggestions,
+                        onSelectClass: (c) => setState(() => _anomalyClass = c),
+                        onSelectEraSuggestion: (era) => setState(() {
+                          _eraCtrl.text = era;
+                        }),
+                        onEraChanged: () => setState(() {}),
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'DOSSIER SECTION ORDER',
+                              style: CodexTypography.artifactId(p.accent),
+                            ),
                           ),
+                          Text(
+                            'Drag or use ↑ / ↓',
+                            style: CodexTypography.metadata(p.textMuted),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      ReorderableListView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        buildDefaultDragHandles: false,
+                        onReorderItem: _reorderSections,
+                        itemCount: _sectionOrder.length,
+                        itemBuilder: (ctx, i) {
+                          final section = _sectionOrder[i];
+                          return _ReorderableSectionCard(
+                            key: ValueKey(section),
+                            index: i,
+                            total: _sectionOrder.length,
+                            section: section,
+                            onMoveUp:
+                                i > 0 ? () => _moveSectionBy(i, -1) : null,
+                            onMoveDown: i < _sectionOrder.length - 1
+                                ? () => _moveSectionBy(i, 1)
+                                : null,
+                            child: _buildSectionBody(section, baseFontSize),
+                          );
+                        },
+                      ),
+                    ] else ...[
+                      _LoreIdentityCard(
+                        division: _division,
+                        titleCtrl: _titleCtrl,
+                        originCtrl: _eraCtrl,
+                        classification: _loreClassification,
+                        attributeCtrls: _attributeCtrls,
+                        onSelectClassification: (c) =>
+                            setState(() => _loreClassification = c),
+                      ),
+                      const SizedBox(height: 12),
+                      CodexSectionCard(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              'Summary',
+                              style: CodexTypography.chip(p.accent),
+                            ),
+                            const SizedBox(height: 8),
+                            TextField(
+                              controller: _descriptionCtrl,
+                              maxLines: 3,
+                              style: CodexTypography.body(p.textPrimary),
+                              decoration: const InputDecoration(
+                                hintText:
+                                    'Concise summary shown in the Archive index…',
+                              ),
+                            ),
+                          ],
                         ),
-                        Text(
-                          'Drag or use ↑ / ↓',
-                          style: CodexTypography.metadata(p.textMuted),
+                      ),
+                      const SizedBox(height: 12),
+                      CodexSectionCard(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              'Dossier Entry',
+                              style: CodexTypography.chip(p.accent),
+                            ),
+                            const SizedBox(height: 8),
+                            ChapterComposer(
+                              controller: _chapterCtrl,
+                              baseFontSize: baseFontSize,
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    ReorderableListView.builder(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      buildDefaultDragHandles: false,
-                      onReorderItem: _reorderSections,
-                      itemCount: _sectionOrder.length,
-                      itemBuilder: (ctx, i) {
-                        final section = _sectionOrder[i];
-                        return _ReorderableSectionCard(
-                          key: ValueKey(section),
-                          index: i,
-                          total: _sectionOrder.length,
-                          section: section,
-                          onMoveUp: i > 0 ? () => _moveSectionBy(i, -1) : null,
-                          onMoveDown: i < _sectionOrder.length - 1
-                              ? () => _moveSectionBy(i, 1)
-                              : null,
-                          child: _buildSectionBody(section, baseFontSize),
-                        );
-                      },
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+                    MemorandumEditorSection(
+                      controllers: _memorandumCtrls,
+                      onAdd: _addMemorandum,
+                      onRemove: _removeMemorandum,
                     ),
                     if (_validationError != null) ...[
                       const SizedBox(height: 12),
@@ -597,20 +943,25 @@ class _StudioWizardScreenState extends ConsumerState<StudioWizardScreen> {
                             onTap: () => Navigator.of(context).pop(),
                           ),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: CodexButton(
-                            label: 'Save draft',
-                            filled: false,
-                            onTap: _saveDraft,
+                        if (_division == ArchiveDivision.artifacts &&
+                            !_isPublishedRevision) ...[
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: CodexButton(
+                              label: 'Save draft',
+                              filled: false,
+                              onTap: _saveDraft,
+                            ),
                           ),
-                        ),
+                        ],
                       ],
                     ),
                     const SizedBox(height: 10),
                     CodexButton(
                       label: _submitting
                           ? 'Submitting...'
+                          : _isPublishedRevision
+                          ? 'Submit revision for review'
                           : 'Submit for review',
                       onTap: _submitting ? null : _submitForReview,
                     ),
@@ -841,6 +1192,82 @@ class _IllustrationSectionBody extends StatelessWidget {
           style: CodexTypography.metadata(p.textMuted),
         ),
       ],
+    );
+  }
+}
+
+class _LoreIdentityCard extends StatelessWidget {
+  const _LoreIdentityCard({
+    required this.division,
+    required this.titleCtrl,
+    required this.originCtrl,
+    required this.classification,
+    required this.attributeCtrls,
+    required this.onSelectClassification,
+  });
+
+  final ArchiveDivision division;
+  final TextEditingController titleCtrl;
+  final TextEditingController originCtrl;
+  final String? classification;
+  final Map<String, TextEditingController> attributeCtrls;
+  final ValueChanged<String> onSelectClassification;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.codex;
+    return CodexSectionCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('${division.label} title', style: CodexTypography.chip(p.textMuted)),
+          const SizedBox(height: 6),
+          TextField(
+            controller: titleCtrl,
+            style: CodexTypography.body(p.textPrimary),
+            decoration: InputDecoration(
+              hintText: 'Enter ${division.label.toLowerCase()} name...',
+            ),
+          ),
+          const SizedBox(height: 14),
+          Text('Classification', style: CodexTypography.chip(p.textMuted)),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final option in division.classificationOptions)
+                CodexChip(
+                  label: option,
+                  selected: classification == option,
+                  dotColor: division.accentColor,
+                  onTap: () => onSelectClassification(option),
+                ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Text(division.originFieldLabel, style: CodexTypography.chip(p.textMuted)),
+          const SizedBox(height: 6),
+          TextField(
+            controller: originCtrl,
+            style: CodexTypography.body(p.textPrimary),
+            decoration: InputDecoration(
+              hintText: 'Enter ${division.originFieldLabel.toLowerCase()}...',
+            ),
+          ),
+          for (final entry in attributeCtrls.entries) ...[
+            const SizedBox(height: 12),
+            Text(entry.key, style: CodexTypography.chip(p.textMuted)),
+            const SizedBox(height: 6),
+            TextField(
+              controller: entry.value,
+              style: CodexTypography.body(p.textPrimary),
+              decoration: InputDecoration(hintText: 'Optional (${entry.key})'),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

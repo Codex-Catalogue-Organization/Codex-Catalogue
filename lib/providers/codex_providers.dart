@@ -58,7 +58,10 @@ final approvedArtifactsProvider = StreamProvider<List<Artifact>>((ref) {
 
 final pendingArtifactsProvider = StreamProvider<List<Artifact>>((ref) {
   final ready = ref.watch(firebaseReadyProvider);
-  if (!ready) return Stream.value(const []);
+  final user = ref.watch(currentUserProvider).valueOrNull;
+  if (!ready || user == null || !user.role.isCouncil) {
+    return Stream.value(const []);
+  }
   return ref.watch(firestoreServiceProvider).watchPendingArtifacts();
 });
 
@@ -129,6 +132,54 @@ final loreDivisionEntriesProvider =
         }
       })();
     });
+
+final liveApprovedLoreEntriesProvider =
+    StreamProvider.family<List<LoreEntry>, ArchiveDivision>((ref, division) {
+  final ready = ref.watch(firebaseReadyProvider);
+  if (!ready || division.firestoreCollection == null) {
+    return Stream.value(const []);
+  }
+  return ref.watch(firestoreServiceProvider).watchApprovedLoreEntries(division);
+});
+
+final pendingLoreEntriesProvider =
+    StreamProvider.family<List<LoreEntry>, ArchiveDivision>((ref, division) {
+  final ready = ref.watch(firebaseReadyProvider);
+  final user = ref.watch(currentUserProvider).valueOrNull;
+  if (!ready ||
+      user == null ||
+      !user.role.isCouncil ||
+      division.firestoreCollection == null) {
+    return Stream.value(const []);
+  }
+  return ref.watch(firestoreServiceProvider).watchPendingLoreEntries(division);
+});
+
+final authorLoreSubmissionsProvider =
+    StreamProvider.family<List<LoreEntry>, ArchiveDivision>((ref, division) {
+  final ready = ref.watch(firebaseReadyProvider);
+  final user = ref.watch(currentUserProvider).valueOrNull;
+  if (!ready || user == null || division.firestoreCollection == null) {
+    return Stream.value(const []);
+  }
+  return ref
+      .watch(firestoreServiceProvider)
+      .watchAuthorLoreSubmissions(division, user.uid);
+});
+
+final totalPendingCouncilCountProvider = Provider<int>((ref) {
+  final user = ref.watch(currentUserProvider).valueOrNull;
+  if (user == null || !user.role.isCouncil) return 0;
+  var total = ref.watch(pendingArtifactsProvider).valueOrNull?.length ?? 0;
+  for (final div in const [
+    ArchiveDivision.realms,
+    ArchiveDivision.groupsOfInterest,
+    ArchiveDivision.entities,
+  ]) {
+    total += ref.watch(pendingLoreEntriesProvider(div)).valueOrNull?.length ?? 0;
+  }
+  return total;
+});
 
 final archiveDivisionCountProvider =
     Provider.family<int?, ArchiveDivision>((ref, division) {

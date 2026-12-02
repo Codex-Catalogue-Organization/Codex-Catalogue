@@ -166,6 +166,7 @@ class _CodexRootGateState extends ConsumerState<CodexRootGate> {
     }
 
     final p = context.codex;
+    final pendingCouncilCount = ref.watch(totalPendingCouncilCountProvider);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -193,6 +194,7 @@ class _CodexRootGateState extends ConsumerState<CodexRootGate> {
                         tabs: _tabs,
                         activeIndex: _tabIndex,
                         user: user,
+                        sanctumBadgeCount: pendingCouncilCount,
                         onSelect: (i) => setState(() => _tabIndex = i),
                         onLogoTap: () => setState(() => _showLanding = true),
                       ),
@@ -206,6 +208,7 @@ class _CodexRootGateState extends ConsumerState<CodexRootGate> {
               : _ArcaneBottomNavBar(
                   tabs: _tabs,
                   activeIndex: _tabIndex,
+                  sanctumBadgeCount: pendingCouncilCount,
                   onSelect: (i) => setState(() => _tabIndex = i),
                 ),
         );
@@ -288,6 +291,7 @@ class _ArcaneNavRail extends StatelessWidget {
     required this.tabs,
     required this.activeIndex,
     required this.user,
+    required this.sanctumBadgeCount,
     required this.onSelect,
     required this.onLogoTap,
   });
@@ -295,6 +299,7 @@ class _ArcaneNavRail extends StatelessWidget {
   final List<({String glyph, String label})> tabs;
   final int activeIndex;
   final AppUser? user;
+  final int sanctumBadgeCount;
   final ValueChanged<int> onSelect;
   final VoidCallback onLogoTap;
 
@@ -356,6 +361,7 @@ class _ArcaneNavRail extends StatelessWidget {
                   glyph: tabs[i].glyph,
                   label: tabs[i].label,
                   active: activeIndex == i,
+                  badgeCount: i == 3 ? sanctumBadgeCount : 0,
                   onTap: () => onSelect(i),
                 ),
                 const SizedBox(height: 6),
@@ -380,7 +386,7 @@ class _ArcaneNavRail extends StatelessWidget {
                     const SizedBox(height: 2),
                     Text(
                       user != null
-                          ? '${user!.inUniverseRole} · ${user!.truthPoints} TP'
+                          ? '${user!.rankTitle} · Lv.${user!.hierarchyLevel} · ${user!.truthPoints} TP'
                           : 'Uninitiated Guest',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -402,12 +408,14 @@ class _RailNavItem extends StatefulWidget {
     required this.glyph,
     required this.label,
     required this.active,
+    this.badgeCount = 0,
     required this.onTap,
   });
 
   final String glyph;
   final String label;
   final bool active;
+  final int badgeCount;
   final VoidCallback onTap;
 
   @override
@@ -450,13 +458,33 @@ class _RailNavItemState extends State<_RailNavItem> {
             children: [
               Text(widget.glyph, style: TextStyle(fontSize: 17, color: fg)),
               const SizedBox(width: 11),
-              Text(
-                widget.label,
-                style: CodexTypography.dossierLabel(
-                  fg,
-                  active: active,
-                ).copyWith(fontSize: 13.5),
+              Expanded(
+                child: Text(
+                  widget.label,
+                  style: CodexTypography.dossierLabel(
+                    fg,
+                    active: active,
+                  ).copyWith(fontSize: 13.5),
+                ),
               ),
+              if (widget.badgeCount > 0)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 1,
+                  ),
+                  decoration: BoxDecoration(
+                    color: p.danger.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: p.danger.withValues(alpha: 0.75),
+                    ),
+                  ),
+                  child: Text(
+                    '${widget.badgeCount}',
+                    style: CodexTypography.badge(p.danger),
+                  ),
+                ),
             ],
           ),
         ),
@@ -469,11 +497,13 @@ class _ArcaneBottomNavBar extends StatelessWidget {
   const _ArcaneBottomNavBar({
     required this.tabs,
     required this.activeIndex,
+    required this.sanctumBadgeCount,
     required this.onSelect,
   });
 
   final List<({String glyph, String label})> tabs;
   final int activeIndex;
+  final int sanctumBadgeCount;
   final ValueChanged<int> onSelect;
 
   @override
@@ -494,6 +524,7 @@ class _ArcaneBottomNavBar extends StatelessWidget {
               glyph: tabs[i].glyph,
               label: tabs[i].label,
               active: activeIndex == i,
+              badgeCount: i == 3 ? sanctumBadgeCount : 0,
               onTap: () => onSelect(i),
             ),
         ],
@@ -507,12 +538,14 @@ class _NavTab extends StatelessWidget {
     required this.glyph,
     required this.label,
     required this.active,
+    this.badgeCount = 0,
     required this.onTap,
   });
 
   final String glyph;
   final String label;
   final bool active;
+  final int badgeCount;
   final VoidCallback onTap;
 
   @override
@@ -544,8 +577,34 @@ class _NavTab extends StatelessWidget {
                     : null,
               ),
             ),
-            Text(glyph, style: TextStyle(fontSize: 18, color: color)),
-            Text(label, style: CodexTypography.navLabel(color, active: active)),
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Text(glyph, style: TextStyle(fontSize: 18, color: color)),
+                if (badgeCount > 0)
+                  Positioned(
+                    top: -3,
+                    right: -10,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      decoration: BoxDecoration(
+                        color: p.danger,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '$badgeCount',
+                        style: CodexTypography.badge(Colors.white).copyWith(
+                          fontSize: 9.5,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            Text(
+              label,
+              style: CodexTypography.navLabel(color, active: active),
+            ),
           ],
         ),
       ),

@@ -133,5 +133,12 @@ class AuthService {
     );
   }
 
+  Future<void> updateDisplayName(String displayName) async {
+    final user = _auth.currentUser;
+    if (user != null) {
+      await user.updateDisplayName(displayName.trim());
+    }
+  }
+
   Future<void> signOut() => _auth.signOut();
 }

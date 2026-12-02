@@ -40,6 +40,95 @@ void main() {
       expect(segments[2].link, isNull);
     });
 
+    test('parses new jumbled, drift, pulse, crossed, and crimson effects', () {
+      const input =
+          '[font=mono][fx=scramble,drift,pulse,crossed,crimson]Forbidden Name[/fx][/font]';
+      final segments = CodexMarkup.parse(input);
+      expect(segments.length, 1);
+      expect(segments.first.font, CodexFontFamily.mono);
+      expect(
+        segments.first.effects,
+        const {
+          CodexTextEffect.scramble,
+          CodexTextEffect.drift,
+          CodexTextEffect.pulse,
+          CodexTextEffect.crossed,
+          CodexTextEffect.crimson,
+        },
+      );
+    });
+
+    test('parses color tag and all 6 static effects, replacing colors without stacking', () {
+      const input =
+          '[color=#6FAE7A][fx=bold,underline,highlight,shadow,spaced,smudge]Emerald Seal[/fx][/color]';
+      final segments = CodexMarkup.parse(input);
+      expect(segments.length, 1);
+      expect(segments.first.color, const Color(0xFF6FAE7A));
+      expect(
+        segments.first.effects,
+        const {
+          CodexTextEffect.bold,
+          CodexTextEffect.underline,
+          CodexTextEffect.highlight,
+          CodexTextEffect.shadow,
+          CodexTextEffect.spaced,
+          CodexTextEffect.smudge,
+        },
+      );
+
+      // Switching color replaces enclosing [color=...] instead of stacking two colors
+      const initial = TextEditingValue(
+        text: 'Painted Text',
+        selection: TextSelection(baseOffset: 0, extentOffset: 12),
+      );
+      final gold = CodexMarkup.applySingleOrReplaceTag(
+        initial,
+        tagName: 'color',
+        tagValue: '#D2A94C',
+      );
+      expect(gold.text, '[color=#D2A94C]Painted Text[/color]');
+
+      final sage = CodexMarkup.applySingleOrReplaceTag(
+        gold,
+        tagName: 'color',
+        tagValue: '#6FAE7A',
+      );
+      expect(sage.text, '[color=#6FAE7A]Painted Text[/color]');
+
+      final reset = CodexMarkup.applySingleOrReplaceTag(
+        sage,
+        tagName: 'color',
+        tagValue: null,
+      );
+      expect(reset.text, 'Painted Text');
+    });
+
+    test('parses expanded dynamic & cipher effects and transforms via CodexCipher', () {
+      const input =
+          '[fx=wave,flicker,breathe,prismatic,runic,caesar,morse]Key[/fx]';
+      final segments = CodexMarkup.parse(input);
+      expect(segments.length, 1);
+      expect(
+        segments.first.effects,
+        const {
+          CodexTextEffect.wave,
+          CodexTextEffect.flicker,
+          CodexTextEffect.breathe,
+          CodexTextEffect.prismatic,
+          CodexTextEffect.runic,
+          CodexTextEffect.caesar,
+          CodexTextEffect.morse,
+        },
+      );
+
+      expect(CodexCipher.toCaesar('Abc Z!', 3), 'Def C!');
+      expect(CodexCipher.toMorse('SOS'), '··· −−− ···');
+      expect(CodexCipher.toRunes('Hi World').length, 'Hi World'.length);
+      expect(CodexCipher.toRunes('Hi World')[2], ' ');
+      expect(CodexCipher.toJumbled('A B', 1)[1], ' ');
+      expect(CodexCipher.toJumbled('ABC', 1), isNot('ABC'));
+    });
+
     test('single-font and single-size replacement never stacks two fonts or two sizes', () {
       // Apply Cinzel, then switch to Mono on the still-selected prose
       const initial = TextEditingValue(

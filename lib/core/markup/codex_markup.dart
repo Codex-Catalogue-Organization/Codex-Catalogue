@@ -80,16 +80,40 @@ enum CodexTextScale {
 }
 
 enum CodexTextEffect {
-  glow('glow', 'Arcane Glow'),
-  shake('shake', 'Tremor'),
-  glitch('glitch', 'Glitch'),
-  whisper('whisper', 'Whisper'),
-  redacted('redacted', 'Redacted');
+  // Static typographic & ink effects
+  bold('bold', 'Bold Ink', isStatic: true),
+  underline('underline', 'Underscored', isStatic: true),
+  crossed('crossed', 'Ink-Struck', isStatic: true),
+  highlight('highlight', 'Gilded Highlight', isStatic: true),
+  shadow('shadow', 'Carved Shadow', isStatic: true),
+  spaced('spaced', 'Wide Spacing', isStatic: true),
+  smudge('smudge', 'Ink Smudge', isStatic: true),
+  whisper('whisper', 'Whisper', isStatic: true),
+  crimson('crimson', 'Crimson Stain', isStatic: true),
 
-  const CodexTextEffect(this.tagValue, this.label);
+  // Dynamic & interactive effects
+  glow('glow', 'Arcane Glow', isStatic: false),
+  shake('shake', 'Tremor', isStatic: false),
+  glitch('glitch', 'Glitch', isStatic: false),
+  drift('drift', 'Ethereal Drift', isStatic: false),
+  wave('wave', 'Ripple Wave', isStatic: false),
+  pulse('pulse', 'Arcane Pulse', isStatic: false),
+  flicker('flicker', 'Candle Flicker', isStatic: false),
+  breathe('breathe', 'Dread Throb', isStatic: false),
+  prismatic('prismatic', 'Prismatic Veil', isStatic: false),
+
+  // Cipher & redaction effects
+  scramble('scramble', 'Jumbled', isStatic: false),
+  runic('runic', 'Runic Cipher', isStatic: false),
+  caesar('caesar', 'Shift Cipher', isStatic: false),
+  morse('morse', 'Signal Cipher', isStatic: false),
+  redacted('redacted', 'Redacted', isStatic: false);
+
+  const CodexTextEffect(this.tagValue, this.label, {required this.isStatic});
 
   final String tagValue;
   final String label;
+  final bool isStatic;
 
   static CodexTextEffect? fromTag(String raw) {
     final key = raw.trim().toLowerCase();
@@ -157,6 +181,7 @@ class CodexStyledSegment {
     required this.text,
     this.font,
     this.scale,
+    this.color,
     this.effects = const {},
     this.link,
   });
@@ -164,17 +189,19 @@ class CodexStyledSegment {
   final String text;
   final CodexFontFamily? font;
   final CodexTextScale? scale;
+  final Color? color;
   final Set<CodexTextEffect> effects;
   final CodexLogLink? link;
 }
 
-enum _TagKind { font, size, fx, link }
+enum _TagKind { font, size, color, fx, link }
 
 class _OpenTag {
   const _OpenTag({
     required this.kind,
     this.font,
     this.scale,
+    this.color,
     this.effects = const {},
     this.link,
   });
@@ -182,18 +209,56 @@ class _OpenTag {
   final _TagKind kind;
   final CodexFontFamily? font;
   final CodexTextScale? scale;
+  final Color? color;
   final Set<CodexTextEffect> effects;
   final CodexLogLink? link;
 }
 
 abstract final class CodexMarkup {
+  static const namedColors = <({String name, Color color})>[
+    (name: 'Gold', color: Color(0xFFD2A94C)),
+    (name: 'Violet', color: Color(0xFFA679CF)),
+    (name: 'Crimson', color: Color(0xFFD0604A)),
+    (name: 'Sage', color: Color(0xFF6FAE7A)),
+    (name: 'Azure', color: Color(0xFF7FA3C7)),
+    (name: 'Amber', color: Color(0xFFE89B3C)),
+    (name: 'Rose', color: Color(0xFFE285B5)),
+    (name: 'Cyan', color: Color(0xFF5CC8D7)),
+    (name: 'Ivory', color: Color(0xFFEFE4CC)),
+    (name: 'Charcoal', color: Color(0xFF2B2114)),
+  ];
+
+  static Color? tryParseColor(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    for (final entry in namedColors) {
+      if (entry.name.toLowerCase() == trimmed.toLowerCase()) {
+        return entry.color;
+      }
+    }
+    final hex = trimmed.startsWith('#') ? trimmed.substring(1) : trimmed;
+    if (!RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(hex)) return null;
+    final rgb = int.parse(hex, radix: 16);
+    return Color(0xFF000000 | rgb);
+  }
+
+  static String formatColorHex(Color color) {
+    final r = (color.r * 255).round().clamp(0, 255);
+    final g = (color.g * 255).round().clamp(0, 255);
+    final b = (color.b * 255).round().clamp(0, 255);
+    String two(int v) => v.toRadixString(16).padLeft(2, '0').toUpperCase();
+    return '#${two(r)}${two(g)}${two(b)}';
+  }
+
   static final _tagPattern = RegExp(
-    r'\[(/?)(font|size|fx|link)(?:=([^\]]+))?\]',
+    r'\[(/?)(font|size|color|fx|link)(?:=([^\]]+))?\]',
     caseSensitive: false,
   );
 
-  static final _trailingOpenTag = RegExp(r'\[(font|size|fx|link)=([^\]]+)\]$');
-  static final _leadingCloseTag = RegExp(r'^\[/(font|size|fx|link)\]');
+  static final _trailingOpenTag = RegExp(
+    r'\[(font|size|color|fx|link)=([^\]]+)\]$',
+  );
+  static final _leadingCloseTag = RegExp(r'^\[/(font|size|color|fx|link)\]');
 
   static List<CodexStyledSegment> parse(String input) {
     if (input.isEmpty) return const [];
@@ -206,11 +271,13 @@ abstract final class CodexMarkup {
       if (text.isEmpty) return;
       CodexFontFamily? font;
       CodexTextScale? scale;
+      Color? color;
       final effects = <CodexTextEffect>{};
       CodexLogLink? link;
       for (final tag in stack) {
         if (tag.font != null) font = tag.font;
         if (tag.scale != null) scale = tag.scale;
+        if (tag.color != null) color = tag.color;
         if (tag.effects.isNotEmpty) effects.addAll(tag.effects);
         if (tag.link != null) link = tag.link;
       }
@@ -219,6 +286,7 @@ abstract final class CodexMarkup {
           text: text,
           font: font,
           scale: scale,
+          color: color,
           effects: Set.unmodifiable(effects),
           link: link,
         ),
@@ -233,6 +301,7 @@ abstract final class CodexMarkup {
       final kind = switch (tagName) {
         'font' => _TagKind.font,
         'size' => _TagKind.size,
+        'color' => _TagKind.color,
         'fx' => _TagKind.fx,
         'link' => _TagKind.link,
         _ => null,
@@ -272,6 +341,10 @@ abstract final class CodexMarkup {
         _TagKind.size => () {
           final scale = CodexTextScale.fromTag(rawValue);
           return scale == null ? null : _OpenTag(kind: kind, scale: scale);
+        }(),
+        _TagKind.color => () {
+          final color = tryParseColor(rawValue);
+          return color == null ? null : _OpenTag(kind: kind, color: color);
         }(),
         _TagKind.fx => () {
           final parsed = CodexTextEffect.parseList(rawValue);
@@ -476,5 +549,113 @@ abstract final class CodexMarkup {
       selection: TextSelection(baseOffset: innerStart, extentOffset: innerEnd),
       composing: TextRange.empty,
     );
+  }
+}
+
+abstract final class CodexCipher {
+  static const _jumbledAlphabet = 'ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃᛇᛈᛉᛊᛏᛒᛖᛗ#%?&§∆ΨΩ';
+  static const _runeAlphabet = 'ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃᛇᛈᛉᛊᛏᛒᛖᛗᛚᛜᛞᛟ';
+  static const _morseTable = <String, String>{
+    'A': '·−',
+    'B': '−···',
+    'C': '−·−·',
+    'D': '−··',
+    'E': '·',
+    'F': '··−·',
+    'G': '−−·',
+    'H': '····',
+    'I': '··',
+    'J': '·−−−',
+    'K': '−·−',
+    'L': '·−··',
+    'M': '−−',
+    'N': '−·',
+    'O': '−−−',
+    'P': '·−−·',
+    'Q': '−−·−',
+    'R': '·−·',
+    'S': '···',
+    'T': '−',
+    'U': '··−',
+    'V': '···−',
+    'W': '·−−',
+    'X': '−··−',
+    'Y': '−·−−',
+    'Z': '−−··',
+    '0': '−−−−−',
+    '1': '·−−−−',
+    '2': '··−−−',
+    '3': '···−−',
+    '4': '····−',
+    '5': '·····',
+    '6': '−····',
+    '7': '−−···',
+    '8': '−−−··',
+    '9': '−−−−·',
+  };
+
+  static String toJumbled(String source, int tick) {
+    final buf = StringBuffer();
+    for (var i = 0; i < source.length; i++) {
+      final ch = source[i];
+      if (ch.trim().isEmpty) {
+        buf.write(ch);
+      } else {
+        final idx =
+            (i * 31 + tick * 17 + ch.codeUnitAt(0)) % _jumbledAlphabet.length;
+        buf.write(_jumbledAlphabet[idx]);
+      }
+    }
+    return buf.toString();
+  }
+
+  static String toRunes(String source) {
+    final buf = StringBuffer();
+    for (var i = 0; i < source.length; i++) {
+      final ch = source[i];
+      if (ch.trim().isEmpty) {
+        buf.write(ch);
+      } else {
+        final upper = ch.toUpperCase().codeUnitAt(0);
+        final idx = (upper + i * 3) % _runeAlphabet.length;
+        buf.write(_runeAlphabet[idx]);
+      }
+    }
+    return buf.toString();
+  }
+
+  static String toCaesar(String source, int shift) {
+    final normalizedShift = ((shift % 26) + 26) % 26;
+    if (normalizedShift == 0) return source;
+    final buf = StringBuffer();
+    for (var i = 0; i < source.length; i++) {
+      final code = source.codeUnitAt(i);
+      if (code >= 65 && code <= 90) {
+        buf.writeCharCode(65 + (code - 65 + normalizedShift) % 26);
+      } else if (code >= 97 && code <= 122) {
+        buf.writeCharCode(97 + (code - 97 + normalizedShift) % 26);
+      } else {
+        buf.writeCharCode(code);
+      }
+    }
+    return buf.toString();
+  }
+
+  static String toMorse(String source) {
+    final buf = StringBuffer();
+    var needSpace = false;
+    for (var i = 0; i < source.length; i++) {
+      final ch = source[i];
+      if (ch.trim().isEmpty) {
+        if (buf.isNotEmpty) buf.write(' / ');
+        needSpace = false;
+        continue;
+      }
+      final code = _morseTable[ch.toUpperCase()];
+      if (needSpace) buf.write(' ');
+      buf.write(code ?? ch);
+      needSpace = true;
+    }
+    return buf.toString();
   }
 }

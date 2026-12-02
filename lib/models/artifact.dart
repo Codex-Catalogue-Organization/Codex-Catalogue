@@ -91,6 +91,9 @@ class Artifact {
     this.imageUrls = const [],
     this.stagedImageBase64,
     this.sectionOrder = kDefaultArtifactSectionOrder,
+    this.memorandums = const [],
+    this.hasPendingRevision = false,
+    this.pendingRevision,
     required this.authorId,
     this.status = ArtifactStatus.pending,
     this.visibility = ArtifactVisibility.public,
@@ -115,6 +118,9 @@ class Artifact {
   final List<String> imageUrls;
   final String? stagedImageBase64;
   final List<ArtifactSection> sectionOrder;
+  final List<String> memorandums;
+  final bool hasPendingRevision;
+  final Map<String, dynamic>? pendingRevision;
   final String authorId;
   final ArtifactStatus status;
   final ArtifactVisibility visibility;
@@ -132,9 +138,72 @@ class Artifact {
   static String formatFourDigitNumber(int number) =>
       number.clamp(0, 9999).toString().padLeft(4, '0');
 
-  static bool isValidFourDigitNumber(String input) =>
-      RegExp(r'^\d{4}$').hasMatch(input.trim()) &&
-      int.parse(input.trim()) >= 1;
+  static bool isValidFourDigitNumber(
+    String input, {
+    bool allowReservedZero = false,
+  }) {
+    final trimmed = input.trim();
+    if (!RegExp(r'^\d{4}$').hasMatch(trimmed)) return false;
+    final parsed = int.parse(trimmed);
+    return allowReservedZero ? parsed >= 0 : parsed >= 1;
+  }
+
+  /// Lowest positive incremental number (`>= 1`) not present in [usedNumbers].
+  /// Numbers `<= 0` (including reserved `0000`) are ignored.
+  static int nextAvailableNumber(Iterable<int?> usedNumbers) {
+    final used = usedNumbers.whereType<int>().where((n) => n >= 1).toSet();
+    var next = 1;
+    while (used.contains(next) && next < 9999) {
+      next++;
+    }
+    return next;
+  }
+
+  /// Assigns sequential `1..N` numbers for positive-numbered items (`>= 1`),
+  /// returning only `{id: nextNumber}` entries that changed. Reserved `0000`
+  /// entries stay untouched.
+  static Map<String, int> computeSequentialReindex<T>(
+    Iterable<T> items, {
+    required String Function(T) idOf,
+    required int? Function(T) numberOf,
+    required DateTime Function(T) updatedAtOf,
+  }) {
+    final numbered = items.where((item) => (numberOf(item) ?? 0) >= 1).toList()
+      ..sort((a, b) {
+        final byNum = numberOf(a)!.compareTo(numberOf(b)!);
+        if (byNum != 0) return byNum;
+        final byDate = updatedAtOf(a).compareTo(updatedAtOf(b));
+        if (byDate != 0) return byDate;
+        return idOf(a).compareTo(idOf(b));
+      });
+
+    final updates = <String, int>{};
+    var nextNumber = 1;
+    for (final item in numbered) {
+      if (numberOf(item) != nextNumber) {
+        updates[idOf(item)] = nextNumber;
+      }
+      nextNumber++;
+    }
+    return updates;
+  }
+
+  /// Next available incremental catalog number starting at 0001 (0000 is
+  /// reserved for important lore logs).
+  static int nextIncrementalNumber(Iterable<Artifact> approvedArtifacts) =>
+      nextAvailableNumber(approvedArtifacts.map((a) => a.artifactNumber));
+
+  /// Computes sequential `[0001..N]` reassignments for remaining approved
+  /// artifacts after a published entry (`>= 1`) is retracted or removed.
+  /// Important lore entries numbered `0000` keep their reserved slot untouched.
+  static Map<String, int> computeApprovedReindex(
+    Iterable<Artifact> remainingApproved,
+  ) => computeSequentialReindex(
+    remainingApproved,
+    idOf: (a) => a.id,
+    numberOf: (a) => a.artifactNumber,
+    updatedAtOf: (a) => a.updatedAt,
+  );
 
   String get numberCode => artifactNumber == null
       ? '----'
@@ -154,6 +223,7 @@ class Artifact {
   Artifact copyWith({
     String? id,
     int? artifactNumber,
+    bool clearArtifactNumber = false,
     String? title,
     String? description,
     AnomalyClass? anomalyClass,
@@ -167,6 +237,10 @@ class Artifact {
     String? stagedImageBase64,
     bool clearStagedImage = false,
     List<ArtifactSection>? sectionOrder,
+    List<String>? memorandums,
+    bool? hasPendingRevision,
+    Map<String, dynamic>? pendingRevision,
+    bool clearPendingRevision = false,
     String? authorId,
     ArtifactStatus? status,
     ArtifactVisibility? visibility,
@@ -177,7 +251,8 @@ class Artifact {
     DateTime? updatedAt,
   }) => Artifact(
     id: id ?? this.id,
-    artifactNumber: artifactNumber ?? this.artifactNumber,
+    artifactNumber:
+        clearArtifactNumber ? null : (artifactNumber ?? this.artifactNumber),
     title: title ?? this.title,
     description: description ?? this.description,
     anomalyClass: anomalyClass ?? this.anomalyClass,
@@ -192,6 +267,11 @@ class Artifact {
     stagedImageBase64:
         clearStagedImage ? null : (stagedImageBase64 ?? this.stagedImageBase64),
     sectionOrder: sectionOrder ?? this.sectionOrder,
+    memorandums: memorandums ?? this.memorandums,
+    hasPendingRevision: hasPendingRevision ?? this.hasPendingRevision,
+    pendingRevision: clearPendingRevision
+        ? null
+        : (pendingRevision ?? this.pendingRevision),
     authorId: authorId ?? this.authorId,
     status: status ?? this.status,
     visibility: visibility ?? this.visibility,
@@ -217,6 +297,9 @@ class Artifact {
     'imageUrls': imageUrls,
     'stagedImageBase64': stagedImageBase64,
     'sectionOrder': sectionOrder.map((s) => s.key).toList(),
+    'memorandums': memorandums,
+    'hasPendingRevision': hasPendingRevision,
+    if (pendingRevision != null) 'pendingRevision': pendingRevision,
     'authorId': authorId,
     'status': status.firestoreValue,
     'visibility':
@@ -237,6 +320,56 @@ class Artifact {
     'updatedAt': updatedAt.toIso8601String(),
   };
 
+  static List<String> parseMemorandums(Object? raw) {
+    if (raw is! List) return const [];
+    return List.unmodifiable(
+      raw.map((e) => e.toString().trim()).where((e) => e.isNotEmpty),
+    );
+  }
+
+  static Map<String, dynamic>? parseRevisionMap(Object? raw) {
+    if (raw is! Map) return null;
+    return raw.map((k, v) => MapEntry(k.toString(), v));
+  }
+
+  Map<String, dynamic> toRevisionPayload() => {
+    'title': title,
+    'description': description,
+    'anomalyClass': anomalyClass.label,
+    'historicalOrigin': historicalOrigin,
+    'adventurerRecoveryNote': adventurerRecoveryNote,
+    'chapterContent': chapterContent,
+    'sectionOrder': sectionOrder.map((s) => s.key).toList(),
+    'memorandums': memorandums,
+    if (stagedImageBase64 != null) 'stagedImageBase64': stagedImageBase64,
+  };
+
+  Artifact withPendingRevision() {
+    final rev = pendingRevision;
+    if (!hasPendingRevision || rev == null) return this;
+    final rawSectionOrder = rev['sectionOrder'];
+    return copyWith(
+      title: (rev['title'] as String?) ?? title,
+      description: (rev['description'] as String?) ?? description,
+      anomalyClass: rev['anomalyClass'] != null
+          ? AnomalyClass.fromString(rev['anomalyClass'] as String?)
+          : anomalyClass,
+      historicalOrigin:
+          (rev['historicalOrigin'] as String?) ?? historicalOrigin,
+      adventurerRecoveryNote:
+          (rev['adventurerRecoveryNote'] as String?) ?? adventurerRecoveryNote,
+      chapterContent: (rev['chapterContent'] as String?) ?? chapterContent,
+      stagedImageBase64:
+          (rev['stagedImageBase64'] as String?) ?? stagedImageBase64,
+      sectionOrder: rawSectionOrder is List
+          ? ArtifactSection.normalizeOrder(rawSectionOrder)
+          : sectionOrder,
+      memorandums: rev.containsKey('memorandums')
+          ? parseMemorandums(rev['memorandums'])
+          : memorandums,
+    );
+  }
+
   factory Artifact.fromMap(String id, Map<String, dynamic> map) {
     final rawUpdated = map['updatedAt'];
     final parsedDate = switch (rawUpdated) {
@@ -244,6 +377,8 @@ class Artifact {
       String s => DateTime.tryParse(s) ?? DateTime.now(),
       _ => DateTime.now(),
     };
+    final rawImages = map['imageUrls'];
+    final rawSectionOrder = map['sectionOrder'];
     return Artifact(
       id: id,
       artifactNumber: (map['artifactNumber'] as num?)?.toInt(),
@@ -259,15 +394,16 @@ class Artifact {
       clairvoyanceName:
           (map['clairvoyanceName'] as String?) ?? 'Unknown Scribe',
       chapterContent: (map['chapterContent'] as String?) ?? '',
-      imageUrls:
-          (map['imageUrls'] as List<dynamic>?)
-              ?.map((e) => e.toString())
-              .toList() ??
-          const [],
+      imageUrls: rawImages is List
+          ? rawImages.map((e) => e.toString()).toList()
+          : const [],
       stagedImageBase64: map['stagedImageBase64'] as String?,
       sectionOrder: ArtifactSection.normalizeOrder(
-        map['sectionOrder'] as List<dynamic>?,
+        rawSectionOrder is List ? rawSectionOrder : null,
       ),
+      memorandums: parseMemorandums(map['memorandums']),
+      hasPendingRevision: (map['hasPendingRevision'] as bool?) ?? false,
+      pendingRevision: parseRevisionMap(map['pendingRevision']),
       authorId: (map['authorId'] as String?) ?? '',
       status: ArtifactStatus.fromString(map['status'] as String?),
       visibility: ArtifactVisibility.fromString(map['visibility'] as String?),

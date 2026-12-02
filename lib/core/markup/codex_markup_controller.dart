@@ -8,7 +8,7 @@ class CodexMarkupEditingController extends TextEditingController {
   CodexMarkupEditingController({super.text});
 
   static final _tagOrLinkPattern = RegExp(
-    r'\[link=[^\]]+\](.*?)\[/link\]|\[/?(?:font|size|fx|link)(?:=[^\]]+)?\]',
+    r'\[link=[^\]]+\](.*?)\[/link\]|\[/?(?:font|size|color|fx|link)(?:=[^\]]+)?\]',
     caseSensitive: false,
     dotAll: true,
   );

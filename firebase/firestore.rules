@@ -6,12 +6,19 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function userDocPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
     function userDoc() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return get(userDocPath()).data;
     }
 
     function hasRole(roles) {
-      return isSignedIn() && userDoc().role in roles;
+      return isSignedIn()
+        && exists(userDocPath())
+        && userDoc().role is string
+        && userDoc().role.upper() in roles;
     }
 
     function isAdmin() {
@@ -78,6 +85,12 @@ service cloud.firestore {
         (resource.data.authorId == request.auth.uid
           && resource.data.visibility == 'FLAGGED'
           && request.resource.data.status == 'PENDING') ||
+        // Author staging a pending revision on their own published entry
+        (resource.data.authorId == request.auth.uid
+          && resource.data.status == 'APPROVED'
+          && request.resource.data.status == 'APPROVED'
+          && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['hasPendingRevision', 'pendingRevision', 'updatedAt'])) ||
         // Authenticated readers updating vote counters & auto-flag visibility only
         (resource.data.status == 'APPROVED'
           && request.resource.data.diff(resource.data).affectedKeys()
@@ -95,19 +108,55 @@ service cloud.firestore {
     }
 
     // Expanded Archive divisions: Realms, Groups of Interest, Entities
+    function allowLoreRead() {
+      return resource.data.status == 'APPROVED'
+        || (isSignedIn() && resource.data.authorId == request.auth.uid)
+        || isCouncil();
+    }
+
+    function allowLoreCreate() {
+      return isSignedIn()
+        && request.resource.data.authorId == request.auth.uid
+        && request.resource.data.status in ['DRAFT', 'PENDING']
+        && request.resource.data.isOfficialCanon == false;
+    }
+
+    function allowLoreAuthorUpdate() {
+      return isSignedIn()
+        && resource.data.authorId == request.auth.uid
+        && (
+          (resource.data.status in ['DRAFT', 'PENDING', 'REJECTED']
+            && request.resource.data.status in ['DRAFT', 'PENDING']
+            && request.resource.data.isOfficialCanon == resource.data.isOfficialCanon) ||
+          (resource.data.status == 'APPROVED'
+            && request.resource.data.status == 'APPROVED'
+            && request.resource.data.diff(resource.data).affectedKeys()
+                .hasOnly(['hasPendingRevision', 'pendingRevision', 'updatedAt']))
+        );
+    }
+
     match /realms/{docId} {
-      allow read: if resource.data.status == 'APPROVED' || isCouncil();
-      allow write: if isCouncil();
+      allow read: if allowLoreRead();
+      allow create: if allowLoreCreate() || isCouncil();
+      allow update: if isCouncil() || allowLoreAuthorUpdate();
+      allow delete: if isCouncil()
+        || (isSignedIn() && resource.data.authorId == request.auth.uid && resource.data.status in ['DRAFT', 'PENDING', 'REJECTED']);
     }
 
     match /groups_of_interest/{docId} {
-      allow read: if resource.data.status == 'APPROVED' || isCouncil();
-      allow write: if isCouncil();
+      allow read: if allowLoreRead();
+      allow create: if allowLoreCreate() || isCouncil();
+      allow update: if isCouncil() || allowLoreAuthorUpdate();
+      allow delete: if isCouncil()
+        || (isSignedIn() && resource.data.authorId == request.auth.uid && resource.data.status in ['DRAFT', 'PENDING', 'REJECTED']);
     }
 
     match /entities/{docId} {
-      allow read: if resource.data.status == 'APPROVED' || isCouncil();
-      allow write: if isCouncil();
+      allow read: if allowLoreRead();
+      allow create: if allowLoreCreate() || isCouncil();
+      allow update: if isCouncil() || allowLoreAuthorUpdate();
+      allow delete: if isCouncil()
+        || (isSignedIn() && resource.data.authorId == request.auth.uid && resource.data.status in ['DRAFT', 'PENDING', 'REJECTED']);
     }
   }
 }
