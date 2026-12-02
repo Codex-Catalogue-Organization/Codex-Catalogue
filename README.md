@@ -8,7 +8,7 @@ A fictional lore archive and memory-transcription platform built with Flutter, R
 - **Truth Gate & Ritual Authentication**: Guests can browse titles and summaries, while reading full dossiers requires receiving *The Mark of Codex Catalogue* via custom GPU-cached ritual transitions.
 - **Clairvoyance Studio (Transcribe)**: Single-page dossier composer with reorderable sections, custom era input, local draft auto-save, image staging, and inline `CodexMarkup` (`[font=...]`, `[size=...]`, stacked `[fx=glow,shake,glitch,whisper,redacted]`, and cross-log `[link=...]` hyperlinks).
 - **Personal Vault**: Bookmark artifacts (`★`) and cache transcripts + relic illustrations (`⇩`) for offline reading.
-- **Sanctum & Puppeteer's Council**: Manage Seeker rank/Truth Points, switch themes (**Dark**, **Light**, **Papyrus**), configure GitHub relic image storage, and review/canonize pending submissions with 4-digit artifact codes (`Artifact [0417]`).
+- **Sanctum & The Council**: Manage Seeker rank/Truth Points, switch themes (**Dark**, **Light**, **Papyrus**), configure GitHub relic image storage, and review/canonize pending submissions with 4-digit artifact codes (`Artifact [0417]`).
 
 ## Tech Stack
 
