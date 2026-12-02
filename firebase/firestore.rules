@@ -21,16 +21,28 @@ service cloud.firestore {
         && userDoc().role.upper() in roles;
     }
 
+    function isSuperAdmin() {
+      return hasRole(['SUPER_ADMIN']);
+    }
+
     function isAdmin() {
-      return hasRole(['ADMIN']);
+      return hasRole(['ADMIN', 'SUPER_ADMIN']);
     }
 
     function isCouncil() {
-      return hasRole(['MODERATOR', 'ADMIN']);
+      return hasRole(['MODERATOR', 'ADMIN', 'SUPER_ADMIN']);
     }
 
     function isAuthorOrAbove() {
-      return hasRole(['AUTHOR', 'MODERATOR', 'ADMIN']);
+      return hasRole(['AUTHOR', 'MODERATOR', 'ADMIN', 'SUPER_ADMIN']);
+    }
+
+    function isInitiatedOrAbove() {
+      return isAuthorOrAbove()
+        || (isSignedIn()
+          && exists(userDocPath())
+          && (userDoc().truthPoints is int || userDoc().truthPoints is float)
+          && userDoc().truthPoints >= 25);
     }
 
     // Users collection
@@ -38,12 +50,34 @@ service cloud.firestore {
       allow read: if isSignedIn() && (request.auth.uid == userId || isCouncil());
       allow create: if isSignedIn()
         && request.auth.uid == userId
-        && request.resource.data.role == 'READER';
+        && request.resource.data.role == 'READER'
+        && request.resource.data.truthPoints == 0
+        && (!('assignedLevel' in request.resource.data)
+            || request.resource.data.assignedLevel == null);
       allow update: if isSignedIn() && (
-        isAdmin() ||
+        (isSuperAdmin() && request.resource.data.role != 'SUPER_ADMIN') ||
+        (isSuperAdmin() && request.auth.uid == userId && request.resource.data.role == 'SUPER_ADMIN') ||
+        (isAdmin()
+          && !(resource.data.role is string && resource.data.role.upper() in ['ADMIN', 'SUPER_ADMIN'])
+          && request.resource.data.role in ['READER', 'AUTHOR', 'MODERATOR']
+          && (!('assignedLevel' in request.resource.data)
+              || request.resource.data.assignedLevel == null
+              || request.resource.data.assignedLevel <= 4)) ||
         (request.auth.uid == userId
-          && request.resource.data.role == resource.data.role)
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.get('assignedLevel', null) == resource.data.get('assignedLevel', null)
+          && request.resource.data.truthPoints <= resource.data.truthPoints + 5)
       );
+
+      // One-time Truth Point claims (create-only; blocks repeat farming)
+      match /tp_claims/{claimId} {
+        allow read: if isSignedIn() && request.auth.uid == userId;
+        allow create: if isSignedIn()
+          && request.auth.uid == userId
+          && request.resource.data.points is int
+          && request.resource.data.points > 0
+          && request.resource.data.points <= 5;
+      }
     }
 
     // Lore configuration
@@ -66,8 +100,8 @@ service cloud.firestore {
         || (isSignedIn() && resource.data.authorId == request.auth.uid)
         || isCouncil();
 
-      // Any signed-in member (testing Wisdom or Author+) can submit a DRAFT or PENDING entry
-      allow create: if isSignedIn()
+      // Level 2+ (25+ Truth Points) or Author+ can create a DRAFT or PENDING entry
+      allow create: if isInitiatedOrAbove()
         && request.resource.data.authorId == request.auth.uid
         && request.resource.data.status in ['DRAFT', 'PENDING']
         && request.resource.data.isOfficialCanon == false
@@ -115,7 +149,7 @@ service cloud.firestore {
     }
 
     function allowLoreCreate() {
-      return isSignedIn()
+      return isInitiatedOrAbove()
         && request.resource.data.authorId == request.auth.uid
         && request.resource.data.status in ['DRAFT', 'PENDING']
         && request.resource.data.isOfficialCanon == false;
