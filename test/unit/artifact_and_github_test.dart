@@ -300,6 +300,79 @@ void main() {
         CodexImageProcessor.detectExtension(Uint8List.fromList([0xFF, 0xD8])),
         'jpg',
       );
+      expect(
+        CodexImageProcessor.detectExtension(
+          Uint8List.fromList([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]),
+        ),
+        'gif',
+      );
+      expect(
+        CodexImageProcessor.detectExtension(
+          Uint8List.fromList([0x47, 0x49, 0x46, 0x38, 0x37, 0x61]),
+        ),
+        'gif',
+      );
+    });
+
+    test('Artifact serializes illustration Fit, Size, Frame, and Caption cleanly', () {
+      final art = Artifact(
+        id: 'art_img_style',
+        title: 'Bound Tome',
+        anomalyClass: AnomalyClass.cursed,
+        historicalOrigin: 'Rome',
+        discovererPerspective: 'First-hand',
+        adventurerRecoveryNote: 'Vault.',
+        clairvoyanceName: 'Seer',
+        chapterContent: 'Body',
+        illustrationCaption: 'Fig. I — [fx=expunged]Forbidden Plate[/fx]',
+        illustrationFit: ArtifactImageFit.cover,
+        illustrationSize: ArtifactImageSize.tall,
+        illustrationFrame: ArtifactImageFrameStyle.classified,
+        authorId: 'u1',
+        updatedAt: DateTime(2026),
+      );
+      final decoded = Artifact.fromMap('art_img_style', art.toMap());
+      expect(
+        decoded.customIllustrationCaption,
+        'Fig. I — [fx=expunged]Forbidden Plate[/fx]',
+      );
+      expect(decoded.illustrationFit, ArtifactImageFit.cover);
+      expect(decoded.illustrationSize, ArtifactImageSize.tall);
+      expect(decoded.illustrationFrame, ArtifactImageFrameStyle.classified);
+
+      final revised = decoded.copyWith(
+        hasPendingRevision: true,
+        pendingRevision: {
+          'illustrationFit': 'contain',
+          'illustrationSize': 'compact',
+          'illustrationFrame': 'minimal',
+          'illustrationCaption': '',
+        },
+      ).withPendingRevision();
+      expect(revised.illustrationFit, ArtifactImageFit.contain);
+      expect(revised.illustrationSize, ArtifactImageSize.compact);
+      expect(revised.illustrationFrame, ArtifactImageFrameStyle.minimal);
+      expect(revised.customIllustrationCaption, isNull);
+    });
+
+    testWidgets('preserves animated GIF bytes full-frame and crops GIF when cropped', (
+      tester,
+    ) async {
+      await tester.runAsync(() async {
+        final gifBytes = base64Decode(
+          'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7',
+        );
+        final kept = await CodexImageProcessor.prepareForStorage(gifBytes);
+        expect(kept.extension, 'gif');
+        expect(kept.bytes, gifBytes);
+
+        // Cropping a sub-region extracts static PNG cleanly.
+        final cropped = await CodexImageProcessor.prepareForStorage(
+          gifBytes,
+          normalizedCropRect: const Rect.fromLTWH(0.1, 0.1, 0.8, 0.8),
+        );
+        expect(cropped.extension, 'png');
+      });
     });
 
     testWidgets('crops and downscales generated PNG within storage budget', (

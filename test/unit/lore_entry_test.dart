@@ -1,3 +1,4 @@
+import 'package:codex_catalouge/core/theme/codex_tokens.dart';
 import 'package:codex_catalouge/features/archive/data/lore_seed_data.dart';
 import 'package:codex_catalouge/models/app_user.dart';
 import 'package:codex_catalouge/models/artifact.dart';
@@ -178,6 +179,72 @@ void main() {
         expect(merged.entryCode, 'RLM-0001');
         expect(merged.summary, 'Expanded perimeter recorded.');
         expect(merged.memorandums, hasLength(2));
+      },
+    );
+
+    test(
+      'LoreEntry supports dynamic classification colors, custom attributeOrder, hiddenFields, and loreSectionOrder',
+      () {
+        final realm = LoreEntry(
+          id: 'rlm_custom',
+          division: ArchiveDivision.realms,
+          entryNumber: 7,
+          entryCode: 'RLM-0007',
+          title: 'Spiral Observatory',
+          classification: '???',
+          originOrDomain: 'Layer Omega',
+          summary: '[fx=glow]Astral beacon[/fx]',
+          dossierContent: 'Deep logs.',
+          attributes: const {
+            'Temporal Drift': 'High',
+            'Planar Stability': 'Locked',
+            'Hidden Metric': 'Secret',
+          },
+          attributeOrder: const [
+            'Temporal Drift',
+            'Hidden Metric',
+            'Planar Stability',
+          ],
+          hiddenFields: const {'Hidden Metric', LoreEntry.originFieldKey},
+          loreSectionOrder: const [
+            ArchiveDivision.loreSectionDossier,
+            ArchiveDivision.loreSectionSummary,
+          ],
+          sectionTitles: const {
+            LoreEntry.originFieldKey: 'Astral Axis',
+            LoreEntry.summarySectionKey: 'ORACLE BRIEF',
+            LoreEntry.dossierSectionKey: 'STAR CHART',
+          },
+          updatedAt: DateTime(2026),
+        );
+
+        expect(realm.classificationColor, ArchiveDivision.realms.accentColor);
+        expect(
+          ArchiveDivision.groupsOfInterest.classificationColor('Allied/Covert'),
+          AnomalyClass.beneficial.color,
+        );
+        expect(realm.resolvedOriginLabel, 'Astral Axis');
+        expect(realm.resolvedSummaryTitle, 'ORACLE BRIEF');
+        expect(realm.resolvedDossierTitle, 'STAR CHART');
+        expect(realm.isFieldHidden(LoreEntry.originFieldKey), isTrue);
+        expect(realm.orderedAttributeKeys, const [
+          'Temporal Drift',
+          'Planar Stability',
+        ]);
+
+        final roundtrip = LoreEntry.fromMap(
+          'rlm_custom',
+          ArchiveDivision.realms,
+          realm.toMap(),
+        );
+        expect(roundtrip.classification, '???');
+        expect(roundtrip.attributeOrder, realm.attributeOrder);
+        expect(roundtrip.hiddenFields, realm.hiddenFields);
+        expect(roundtrip.loreSectionOrder, realm.loreSectionOrder);
+        expect(roundtrip.orderedAttributeKeys, const [
+          'Temporal Drift',
+          'Planar Stability',
+        ]);
       },
     );
   });
