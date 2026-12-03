@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import '../models/app_user.dart';
 import '../models/artifact.dart';
 import '../models/lore_config.dart';
@@ -8,6 +9,8 @@ import '../models/lore_entry.dart';
 class FirestoreService {
   FirestoreService({FirebaseFirestore? firestore})
     : _db = firestore ?? FirebaseFirestore.instance;
+
+  static const int _missingUserSentinel = -1;
 
   final FirebaseFirestore _db;
 
@@ -251,15 +254,21 @@ class FirestoreService {
         .collection('tp_claims')
         .doc(CodexTruthPoints.voteArtifactClaim(artifactId));
 
-    return _db.runTransaction((tx) async {
+    Future<int> runVoteTransaction() => _db.runTransaction((tx) async {
       final artSnap = await tx.get(artRef);
       if (!artSnap.exists || artSnap.data() == null) return 0;
       final voteSnap = await tx.get(voteRef);
       final claimSnap = await tx.get(claimRef);
+      final userSnap = await tx.get(userRef);
 
       final current = Artifact.fromMap(artSnap.id, artSnap.data()!);
       final prevVote = (voteSnap.data()?['value'] as num?)?.toInt() ?? 0;
       final nextVote = prevVote == voteValue ? 0 : voteValue;
+
+      final shouldAward = nextVote != 0 && !claimSnap.exists;
+      if (shouldAward && (!userSnap.exists || userSnap.data() == null)) {
+        return _missingUserSentinel;
+      }
 
       var upvotes = current.upvotes;
       var downvotes = current.downvotes;
@@ -285,18 +294,28 @@ class FirestoreService {
       });
 
       var awarded = 0;
-      if (nextVote != 0 && !claimSnap.exists) {
+      if (shouldAward) {
         awarded = CodexTruthPoints.voteArtifact;
+        final currentTp =
+            (userSnap.data()!['truthPoints'] as num?)?.toInt() ?? 0;
         tx.set(claimRef, {
           'points': awarded,
           'claimedAt': FieldValue.serverTimestamp(),
         });
         tx.update(userRef, {
-          'truthPoints': FieldValue.increment(awarded),
+          'truthPoints': currentTp + awarded,
         });
       }
       return awarded;
     });
+
+    final result = await runVoteTransaction();
+    if (result == _missingUserSentinel) {
+      await _ensureUserDocExists(userId);
+      final retryResult = await runVoteTransaction();
+      return retryResult < 0 ? 0 : retryResult;
+    }
+    return result;
   }
 
   Future<void> submitPublishedArtifactRevision(Artifact revised) async {
@@ -507,6 +526,31 @@ class FirestoreService {
     });
   }
 
+  Future<void> _ensureUserDocExists(String userId) async {
+    final userRef = _db.collection('users').doc(userId);
+    final snap = await userRef.get();
+    if (snap.exists && snap.data() != null) return;
+    User? authUser;
+    try {
+      authUser = FirebaseAuth.instance.currentUser;
+    } catch (_) {}
+    final matching = authUser != null && authUser.uid == userId ? authUser : null;
+    final trimmedName = matching?.displayName?.trim();
+    final displayName = (trimmedName != null && trimmedName.isNotEmpty)
+        ? trimmedName
+        : (matching?.email?.split('@').first ?? 'Seer');
+    await userRef.set({
+      'displayName': displayName,
+      'email': matching?.email ?? '',
+      'role': UserRole.reader.firestoreValue,
+      'inUniverseRole': UserRole.reader.defaultInUniverseTitle,
+      'vanguardBranch': null,
+      'truthPoints': 0,
+      'bookmarkedArtifactIds': const <String>[],
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+  }
+
   /// Atomically awards [points] once per unique [claimKey] in `users/{uid}/tp_claims`.
   /// Returns the awarded points (0 if already claimed).
   Future<int> awardTruthPointsOnce({
@@ -521,19 +565,34 @@ class FirestoreService {
     final userRef = _db.collection('users').doc(userId);
     final claimRef = userRef.collection('tp_claims').doc(sanitizedKey);
 
-    return _db.runTransaction((tx) async {
+    Future<int> runClaimTransaction() => _db.runTransaction((tx) async {
       final claimSnap = await tx.get(claimRef);
       if (claimSnap.exists) return 0;
+      final userSnap = await tx.get(userRef);
+      if (!userSnap.exists || userSnap.data() == null) {
+        return _missingUserSentinel;
+      }
+
+      final currentTp =
+          (userSnap.data()!['truthPoints'] as num?)?.toInt() ?? 0;
 
       tx.set(claimRef, {
         'points': points,
         'claimedAt': FieldValue.serverTimestamp(),
       });
       tx.update(userRef, {
-        'truthPoints': FieldValue.increment(points),
+        'truthPoints': currentTp + points,
       });
       return points;
     });
+
+    final result = await runClaimTransaction();
+    if (result == _missingUserSentinel) {
+      await _ensureUserDocExists(userId);
+      final retryResult = await runClaimTransaction();
+      return retryResult < 0 ? 0 : retryResult;
+    }
+    return result;
   }
 
   Future<void> updateUserDisplayName({

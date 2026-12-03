@@ -37,12 +37,23 @@ service cloud.firestore {
       return hasRole(['AUTHOR', 'MODERATOR', 'ADMIN', 'SUPER_ADMIN']);
     }
 
+    function currentTruthPoints(data) {
+      return ('truthPoints' in data && (data.truthPoints is int || data.truthPoints is float))
+        ? data.truthPoints
+        : 0;
+    }
+
+    function currentUserRole(data) {
+      return ('role' in data && data.role is string)
+        ? data.role
+        : 'READER';
+    }
+
     function isInitiatedOrAbove() {
       return isAuthorOrAbove()
         || (isSignedIn()
           && exists(userDocPath())
-          && (userDoc().truthPoints is int || userDoc().truthPoints is float)
-          && userDoc().truthPoints >= 25);
+          && currentTruthPoints(userDoc()) >= 25);
     }
 
     // Users collection
@@ -64,9 +75,13 @@ service cloud.firestore {
               || request.resource.data.assignedLevel == null
               || request.resource.data.assignedLevel <= 4)) ||
         (request.auth.uid == userId
-          && request.resource.data.role == resource.data.role
+          && request.resource.data.get('role', 'READER') == currentUserRole(resource.data)
           && request.resource.data.get('assignedLevel', null) == resource.data.get('assignedLevel', null)
-          && request.resource.data.truthPoints <= resource.data.truthPoints + 5)
+          && (!('truthPoints' in request.resource.data)
+              || request.resource.data.truthPoints is int
+              || request.resource.data.truthPoints is float)
+          && currentTruthPoints(request.resource.data) >= currentTruthPoints(resource.data)
+          && currentTruthPoints(request.resource.data) <= currentTruthPoints(resource.data) + 5)
       );
 
       // One-time Truth Point claims (create-only; blocks repeat farming)

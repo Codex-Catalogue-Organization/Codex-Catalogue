@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../models/app_user.dart';
@@ -9,10 +10,31 @@ class AuthService {
 
   final FirebaseAuth _auth;
   final FirebaseFirestore _firestore;
+  final Set<String> _ensuredProfiles = <String>{};
 
   User? get currentFirebaseUser => _auth.currentUser;
 
   Stream<User?> get authStateChanges => _auth.authStateChanges();
+
+  Future<void> _ensureUserProfile(User user) async {
+    final docRef = _firestore.collection('users').doc(user.uid);
+    final snap = await docRef.get();
+    if (snap.exists && snap.data() != null) return;
+    final trimmedName = user.displayName?.trim();
+    final fallbackName = (trimmedName != null && trimmedName.isNotEmpty)
+        ? trimmedName
+        : (user.email?.split('@').first ?? 'Seer');
+    await docRef.set({
+      'displayName': fallbackName,
+      'email': user.email ?? '',
+      'role': UserRole.reader.firestoreValue,
+      'inUniverseRole': UserRole.reader.defaultInUniverseTitle,
+      'vanguardBranch': null,
+      'truthPoints': 0,
+      'bookmarkedArtifactIds': const <String>[],
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+  }
 
   Stream<AppUser?> watchCurrentUser() =>
       _auth.authStateChanges().asyncExpand((user) {
@@ -23,6 +45,13 @@ class AuthService {
             .snapshots()
             .map((doc) {
               if (!doc.exists || doc.data() == null) {
+                if (_ensuredProfiles.add(user.uid)) {
+                  unawaited(
+                    _ensureUserProfile(user).catchError((_) {
+                      _ensuredProfiles.remove(user.uid);
+                    }),
+                  );
+                }
                 return AppUser(
                   uid: user.uid,
                   displayName:
@@ -31,6 +60,7 @@ class AuthService {
                   createdAt: DateTime.now(),
                 );
               }
+              _ensuredProfiles.add(user.uid);
               return AppUser.fromMap(user.uid, doc.data()!);
             })
             // Ignore transient permission-denied snapshot errors during signOut
@@ -127,10 +157,14 @@ class AuthService {
     required String email,
     required String password,
   }) async {
-    await _auth.signInWithEmailAndPassword(
+    final cred = await _auth.signInWithEmailAndPassword(
       email: email.trim(),
       password: password,
     );
+    final user = cred.user;
+    if (user != null) {
+      await _ensureUserProfile(user);
+    }
   }
 
   Future<void> updateDisplayName(String displayName) async {

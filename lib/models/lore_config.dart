@@ -30,9 +30,15 @@ class FeaturedChapterEntry {
   String get key => '${division.name}:$entryId';
 
   factory FeaturedChapterEntry.fromArtifact(Artifact a) {
-    final cleanSynopsis = a.description.trim().isNotEmpty
-        ? a.description.trim()
-        : CodexMarkup.stripTags(a.chapterContent).trim();
+    final cleanDescription = a.isSectionHidden(ArtifactSection.description)
+        ? ''
+        : CodexMarkup.stripTags(a.description, maskClassified: true).trim();
+    final cleanSynopsis = cleanDescription.isNotEmpty
+        ? cleanDescription
+        : CodexMarkup.stripTags(
+            a.chapterContent,
+            maskClassified: true,
+          ).trim();
     return FeaturedChapterEntry(
       division: ArchiveDivision.artifacts,
       entryId: a.id,
@@ -40,14 +46,17 @@ class FeaturedChapterEntry {
       title: a.title,
       originTag: a.historicalOrigin,
       synopsis: cleanSynopsis,
-      accentHex: CodexMarkup.formatColorHex(a.anomalyClass.color),
+      accentHex: CodexMarkup.formatColorHex(a.anomalyClassColor),
     );
   }
 
   factory FeaturedChapterEntry.fromLoreEntry(LoreEntry e) {
     final cleanSynopsis = e.summary.trim().isNotEmpty
         ? e.summary.trim()
-        : CodexMarkup.stripTags(e.dossierContent).trim();
+        : CodexMarkup.stripTags(
+            e.dossierContent,
+            maskClassified: true,
+          ).trim();
     return FeaturedChapterEntry(
       division: e.division,
       entryId: e.id,
