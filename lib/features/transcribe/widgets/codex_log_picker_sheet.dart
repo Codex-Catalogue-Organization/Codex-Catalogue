@@ -243,6 +243,7 @@ class _CodexLogPickerSheetState extends ConsumerState<_CodexLogPickerSheet> {
                 q.isEmpty ||
                 a.title.toLowerCase().contains(q) ||
                 a.bracketedCode.toLowerCase().contains(q) ||
+                a.anomalyClassDisplay.toLowerCase().contains(q) ||
                 a.historicalOrigin.toLowerCase().contains(q),
           )
           .map(
@@ -253,7 +254,7 @@ class _CodexLogPickerSheetState extends ConsumerState<_CodexLogPickerSheet> {
                 code: a.bracketedCode,
                 title: a.title,
               ),
-              subtitle: '${a.anomalyClass.label} · ${a.historicalOrigin}',
+              subtitle: '${a.anomalyClassDisplay} · ${a.historicalOrigin}',
             ),
           )
           .toList();

@@ -117,6 +117,61 @@ enum ArchiveDivision {
       'Witness Perspective',
     ],
   };
+
+  Color classificationColor(String raw) {
+    final normalized = raw.trim().toLowerCase();
+    for (final token in normalized.split('/')) {
+      final t = token.trim();
+      switch (t) {
+        case 'beneficial':
+        case 'stable':
+        case 'allied':
+        case 'sanctified':
+          return AnomalyClass.beneficial.color;
+        case 'harmless':
+        case 'neutral':
+        case 'charted':
+        case 'dormant':
+          return AnomalyClass.harmless.color;
+        case 'cursed':
+        case 'fractured':
+        case 'clandestine':
+        case 'elusive':
+        case 'veiled':
+          return AnomalyClass.cursed.color;
+        case 'dangerous':
+        case 'abyssal':
+        case 'hostile':
+        case 'sealed':
+          return AnomalyClass.dangerous.color;
+      }
+    }
+    return accentColor;
+  }
+
+  static const String loreSectionSummary = 'summary';
+  static const String loreSectionDossier = 'dossier';
+  static const List<String> defaultLoreSectionOrder = [
+    loreSectionSummary,
+    loreSectionDossier,
+  ];
+
+  static List<String> normalizeLoreSectionOrder(List<dynamic>? raw) {
+    final out = <String>[];
+    if (raw != null) {
+      for (final item in raw) {
+        final key = item?.toString().trim().toLowerCase();
+        if ((key == loreSectionSummary || key == loreSectionDossier) &&
+            !out.contains(key)) {
+          out.add(key!);
+        }
+      }
+    }
+    for (final fallback in defaultLoreSectionOrder) {
+      if (!out.contains(fallback)) out.add(fallback);
+    }
+    return List.unmodifiable(out);
+  }
 }
 
 class LoreEntry {
@@ -131,7 +186,12 @@ class LoreEntry {
     required this.summary,
     required this.dossierContent,
     this.attributes = const {},
+    this.attributeOrder = const [],
+    this.hiddenFields = const {},
+    this.loreSectionOrder = ArchiveDivision.defaultLoreSectionOrder,
     this.memorandums = const [],
+    this.sectionTitles = const {},
+    this.memorandumsHidden = false,
     this.backdropStyle,
     this.hasPendingRevision = false,
     this.pendingRevision,
@@ -152,7 +212,73 @@ class LoreEntry {
   final String summary;
   final String dossierContent;
   final Map<String, String> attributes;
+  final List<String> attributeOrder;
+  final Set<String> hiddenFields;
+  final List<String> loreSectionOrder;
   final List<String> memorandums;
+  final Map<String, String> sectionTitles;
+  final bool memorandumsHidden;
+
+  static const String classificationKey = 'lore_classification';
+  static const String originFieldKey = 'lore_origin';
+  static const String summarySectionKey = 'summary';
+  static const String dossierSectionKey = 'dossier';
+
+  String get resolvedOriginLabel {
+    final custom = sectionTitles[originFieldKey]?.trim();
+    return (custom != null && custom.isNotEmpty)
+        ? custom
+        : division.originFieldLabel;
+  }
+
+  String get resolvedSummaryTitle {
+    final custom = sectionTitles[summarySectionKey]?.trim();
+    return (custom != null && custom.isNotEmpty) ? custom : 'SYNOPSIS';
+  }
+
+  String get resolvedDossierTitle {
+    final custom = sectionTitles[dossierSectionKey]?.trim();
+    return (custom != null && custom.isNotEmpty)
+        ? custom
+        : 'ARCHIVED DOSSIER';
+  }
+
+  String get resolvedClassificationLabel {
+    final custom = sectionTitles[classificationKey]?.trim();
+    return (custom != null && custom.isNotEmpty) ? custom : 'Classification';
+  }
+
+  bool isFieldHidden(String key) => hiddenFields.contains(key);
+
+  List<String> get orderedAttributeKeys {
+    final ordered = <String>[];
+    if (attributeOrder.isNotEmpty) {
+      for (final k in attributeOrder) {
+        if (attributes.containsKey(k) &&
+            !hiddenFields.contains(k) &&
+            !ordered.contains(k)) {
+          ordered.add(k);
+        }
+      }
+    } else {
+      for (final k in division.attributeKeys) {
+        if (attributes.containsKey(k) && !hiddenFields.contains(k)) {
+          ordered.add(k);
+        }
+      }
+    }
+    for (final k in attributes.keys) {
+      if (!hiddenFields.contains(k) && !ordered.contains(k)) {
+        ordered.add(k);
+      }
+    }
+    return ordered;
+  }
+
+  String get memorandumsSectionTitle {
+    final custom = sectionTitles['memorandums']?.trim();
+    return (custom != null && custom.isNotEmpty) ? custom : 'MEMORANDUMS';
+  }
   final CodexBackdropStyle? backdropStyle;
   final bool hasPendingRevision;
   final Map<String, dynamic>? pendingRevision;
@@ -179,33 +305,7 @@ class LoreEntry {
 
   String get formattedHeader => '[$entryCode] · $title';
 
-  Color get classificationColor {
-    switch (classification.trim().toLowerCase()) {
-      case 'beneficial':
-      case 'stable':
-      case 'allied':
-      case 'sanctified':
-        return AnomalyClass.beneficial.color;
-      case 'harmless':
-      case 'neutral':
-      case 'charted':
-      case 'dormant':
-        return AnomalyClass.harmless.color;
-      case 'cursed':
-      case 'fractured':
-      case 'clandestine':
-      case 'elusive':
-      case 'veiled':
-        return AnomalyClass.cursed.color;
-      case 'dangerous':
-      case 'abyssal':
-      case 'hostile':
-      case 'sealed':
-        return AnomalyClass.dangerous.color;
-      default:
-        return division.accentColor;
-    }
-  }
+  Color get classificationColor => division.classificationColor(classification);
 
   LoreEntry copyWith({
     String? id,
@@ -219,7 +319,12 @@ class LoreEntry {
     String? summary,
     String? dossierContent,
     Map<String, String>? attributes,
+    List<String>? attributeOrder,
+    Set<String>? hiddenFields,
+    List<String>? loreSectionOrder,
     List<String>? memorandums,
+    Map<String, String>? sectionTitles,
+    bool? memorandumsHidden,
     CodexBackdropStyle? backdropStyle,
     bool clearBackdropStyle = false,
     bool? hasPendingRevision,
@@ -241,7 +346,12 @@ class LoreEntry {
     summary: summary ?? this.summary,
     dossierContent: dossierContent ?? this.dossierContent,
     attributes: attributes ?? this.attributes,
+    attributeOrder: attributeOrder ?? this.attributeOrder,
+    hiddenFields: hiddenFields ?? this.hiddenFields,
+    loreSectionOrder: loreSectionOrder ?? this.loreSectionOrder,
     memorandums: memorandums ?? this.memorandums,
+    sectionTitles: sectionTitles ?? this.sectionTitles,
+    memorandumsHidden: memorandumsHidden ?? this.memorandumsHidden,
     backdropStyle: clearBackdropStyle
         ? null
         : (backdropStyle ?? this.backdropStyle),
@@ -256,6 +366,22 @@ class LoreEntry {
     updatedAt: updatedAt ?? this.updatedAt,
   );
 
+  static List<String> parseStringList(dynamic raw) {
+    if (raw is! Iterable) return const [];
+    return raw
+        .map((e) => e.toString().trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+  }
+
+  static Set<String> parseStringSet(dynamic raw) {
+    if (raw is! Iterable) return const {};
+    return raw
+        .map((e) => e.toString().trim())
+        .where((e) => e.isNotEmpty)
+        .toSet();
+  }
+
   Map<String, dynamic> toMap() => {
     if (entryNumber != null) 'entryNumber': entryNumber,
     'entryCode': entryCode,
@@ -265,7 +391,13 @@ class LoreEntry {
     'summary': summary,
     'dossierContent': dossierContent,
     'attributes': attributes,
+    if (attributeOrder.isNotEmpty) 'attributeOrder': attributeOrder,
+    if (hiddenFields.isNotEmpty) 'hiddenFields': hiddenFields.toList(),
+    if (!_isDefaultSectionOrder(loreSectionOrder))
+      'loreSectionOrder': loreSectionOrder,
     'memorandums': memorandums,
+    if (sectionTitles.isNotEmpty) 'sectionTitles': sectionTitles,
+    if (memorandumsHidden) 'memorandumsHidden': true,
     'backdropStyle': backdropStyle?.toMap(),
     'hasPendingRevision': hasPendingRevision,
     if (pendingRevision != null) 'pendingRevision': pendingRevision,
@@ -274,6 +406,11 @@ class LoreEntry {
     'isOfficialCanon': isOfficialCanon,
     'updatedAt': Timestamp.fromDate(updatedAt),
   };
+
+  static bool _isDefaultSectionOrder(List<String> order) =>
+      order.length == 2 &&
+      order[0] == ArchiveDivision.loreSectionSummary &&
+      order[1] == ArchiveDivision.loreSectionDossier;
 
   Map<String, dynamic> toJson() => {
     ...toMap(),
@@ -288,7 +425,12 @@ class LoreEntry {
     'summary': summary,
     'dossierContent': dossierContent,
     'attributes': attributes,
+    'attributeOrder': attributeOrder,
+    'hiddenFields': hiddenFields.toList(),
+    'loreSectionOrder': loreSectionOrder,
     'memorandums': memorandums,
+    'sectionTitles': sectionTitles,
+    'memorandumsHidden': memorandumsHidden,
     'backdropStyle': backdropStyle?.toMap(),
   };
 
@@ -310,9 +452,23 @@ class LoreEntry {
       summary: (rev['summary'] as String?) ?? summary,
       dossierContent: (rev['dossierContent'] as String?) ?? dossierContent,
       attributes: parsedAttrs,
+      attributeOrder: rev.containsKey('attributeOrder')
+          ? parseStringList(rev['attributeOrder'])
+          : attributeOrder,
+      hiddenFields: rev.containsKey('hiddenFields')
+          ? parseStringSet(rev['hiddenFields'])
+          : hiddenFields,
+      loreSectionOrder: rev.containsKey('loreSectionOrder')
+          ? ArchiveDivision.normalizeLoreSectionOrder(rev['loreSectionOrder'])
+          : loreSectionOrder,
       memorandums: rev.containsKey('memorandums')
           ? Artifact.parseMemorandums(rev['memorandums'])
           : memorandums,
+      sectionTitles: rev.containsKey('sectionTitles')
+          ? Artifact.parseSectionTitles(rev['sectionTitles'])
+          : sectionTitles,
+      memorandumsHidden:
+          (rev['memorandumsHidden'] as bool?) ?? memorandumsHidden,
       backdropStyle: revBackdrop,
       clearBackdropStyle: hasBackdropKey && rev['backdropStyle'] == null,
     );
@@ -349,7 +505,14 @@ class LoreEntry {
       summary: (map['summary'] as String?) ?? '',
       dossierContent: (map['dossierContent'] as String?) ?? '',
       attributes: parsedAttrs,
+      attributeOrder: parseStringList(map['attributeOrder']),
+      hiddenFields: parseStringSet(map['hiddenFields']),
+      loreSectionOrder: ArchiveDivision.normalizeLoreSectionOrder(
+        map['loreSectionOrder'],
+      ),
       memorandums: Artifact.parseMemorandums(map['memorandums']),
+      sectionTitles: Artifact.parseSectionTitles(map['sectionTitles']),
+      memorandumsHidden: (map['memorandumsHidden'] as bool?) ?? false,
       backdropStyle: CodexBackdropStyle.tryFromMap(map['backdropStyle']),
       hasPendingRevision: (map['hasPendingRevision'] as bool?) ?? false,
       pendingRevision: Artifact.parseRevisionMap(map['pendingRevision']),

@@ -1,3 +1,4 @@
+import 'dart:ui' show Color;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../core/theme/codex_tokens.dart';
 import 'codex_backdrop_style.dart';
@@ -11,6 +12,8 @@ enum ArtifactSection {
   const ArtifactSection(this.key, this.label);
   final String key;
   final String label;
+
+  bool get isCustomizable => this != ArtifactSection.chapter;
 
   static ArtifactSection? fromKey(String? raw) {
     final normalized = raw?.trim().toLowerCase();
@@ -43,6 +46,53 @@ const kDefaultArtifactSectionOrder = <ArtifactSection>[
   ArtifactSection.recovery,
   ArtifactSection.chapter,
 ];
+
+enum ArtifactImageFit {
+  contain('contain', 'Fit Inside'),
+  cover('cover', 'Fill Frame');
+
+  const ArtifactImageFit(this.key, this.label);
+  final String key;
+  final String label;
+
+  static ArtifactImageFit fromKey(String? raw) => values.firstWhere(
+    (e) => e.key == raw?.trim().toLowerCase(),
+    orElse: () => ArtifactImageFit.contain,
+  );
+}
+
+enum ArtifactImageSize {
+  compact('compact', 'Compact', 210),
+  standard('standard', 'Standard', 340),
+  tall('tall', 'Tall', 480);
+
+  const ArtifactImageSize(this.key, this.label, this.maxHeight);
+  final String key;
+  final String label;
+  final double maxHeight;
+
+  static ArtifactImageSize fromKey(String? raw) => values.firstWhere(
+    (e) => e.key == raw?.trim().toLowerCase(),
+    orElse: () => ArtifactImageSize.standard,
+  );
+}
+
+enum ArtifactImageFrameStyle {
+  gold('gold', 'Gold Border'),
+  anomaly('anomaly', 'Class Glow'),
+  crimson('crimson', 'Crimson Seal'),
+  minimal('minimal', 'Borderless'),
+  classified('classified', 'Lv.5+ Sealed');
+
+  const ArtifactImageFrameStyle(this.key, this.label);
+  final String key;
+  final String label;
+
+  static ArtifactImageFrameStyle fromKey(String? raw) => values.firstWhere(
+    (e) => e.key == raw?.trim().toLowerCase(),
+    orElse: () => ArtifactImageFrameStyle.gold,
+  );
+}
 
 enum ArtifactStatus {
   draft('DRAFT', 'Draft'),
@@ -83,6 +133,7 @@ class Artifact {
     required this.title,
     this.description = '',
     required this.anomalyClass,
+    this.anomalyClassLabel,
     this.anomalyScope = 'Mortal / Localized',
     required this.historicalOrigin,
     required this.discovererPerspective,
@@ -91,8 +142,16 @@ class Artifact {
     required this.chapterContent,
     this.imageUrls = const [],
     this.stagedImageBase64,
+    this.illustrationCaption,
+    this.illustrationFit = ArtifactImageFit.contain,
+    this.illustrationSize = ArtifactImageSize.standard,
+    this.illustrationFrame = ArtifactImageFrameStyle.gold,
     this.sectionOrder = kDefaultArtifactSectionOrder,
+    this.sectionTitles = const {},
+    this.hiddenSections = const {},
+    this.redactedIllustrationText,
     this.memorandums = const [],
+    this.memorandumsHidden = false,
     this.backdropStyle,
     this.hasPendingRevision = false,
     this.pendingRevision,
@@ -111,7 +170,24 @@ class Artifact {
   final String title;
   final String description;
   final AnomalyClass anomalyClass;
+  final String? anomalyClassLabel;
   final String anomalyScope;
+
+  /// Full authored anomaly classification label, falling back to [anomalyClass.label].
+  String get anomalyClassDisplay {
+    final custom = anomalyClassLabel?.trim();
+    return (custom != null && custom.isNotEmpty) ? custom : anomalyClass.label;
+  }
+
+  /// Matching preset tier when [anomalyClassDisplay] belongs to one of the four
+  /// base categories, or `null` for independent custom classes such as `???`.
+  AnomalyClass? get matchedBaseAnomalyClass =>
+      AnomalyClass.tryFromString(anomalyClassDisplay);
+
+  /// Badge/glow accent color for [anomalyClassDisplay], using a neutral gilded
+  /// Codex accent when independent of all four preset categories.
+  Color get anomalyClassColor =>
+      matchedBaseAnomalyClass?.color ?? AnomalyClass.unclassifiedColor;
   final String historicalOrigin;
   final String discovererPerspective;
   final String adventurerRecoveryNote;
@@ -119,8 +195,56 @@ class Artifact {
   final String chapterContent;
   final List<String> imageUrls;
   final String? stagedImageBase64;
+  final String? illustrationCaption;
+  final ArtifactImageFit illustrationFit;
+  final ArtifactImageSize illustrationSize;
+  final ArtifactImageFrameStyle illustrationFrame;
   final List<ArtifactSection> sectionOrder;
+  final Map<String, String> sectionTitles;
+  final Set<ArtifactSection> hiddenSections;
+  final String? redactedIllustrationText;
   final List<String> memorandums;
+  final bool memorandumsHidden;
+
+  static final _memorandumKeyPattern = RegExp(r'^memorandum_\d+$');
+
+  static bool isValidSectionTitleKey(String key) =>
+      ArtifactSection.fromKey(key) != null ||
+      key == 'memorandums' ||
+      _memorandumKeyPattern.hasMatch(key);
+
+  String get memorandumsSectionTitle =>
+      _normalizeOptionalText(sectionTitles['memorandums']) ?? 'MEMORANDUMS';
+
+  String memorandumTitleAt(int index) =>
+      _normalizeOptionalText(sectionTitles['memorandum_$index']) ??
+      'MEMORANDUM ${(index + 1).toString().padLeft(2, '0')}';
+
+  bool isSectionHidden(ArtifactSection section) =>
+      section.isCustomizable && hiddenSections.contains(section);
+
+  /// Section title shown in Transcribe studio (`section.label` unless renamed).
+  String composerTitleFor(ArtifactSection section) {
+    final custom = sectionTitles[section.key]?.trim();
+    return (custom != null && custom.isNotEmpty) ? custom : section.label;
+  }
+
+  /// Heading shown in Reader cards (preserves existing uppercase defaults unless renamed).
+  String readerTitleFor(ArtifactSection section) {
+    final custom = sectionTitles[section.key]?.trim();
+    if (custom != null && custom.isNotEmpty) return custom;
+    return switch (section) {
+      ArtifactSection.description => 'LOG DESCRIPTION',
+      ArtifactSection.recovery => 'ADVENTURER RECOVERY LOG',
+      ArtifactSection.illustration || ArtifactSection.chapter => '',
+    };
+  }
+
+  String? get customRedactedCaption =>
+      _normalizeOptionalText(redactedIllustrationText);
+
+  String? get customIllustrationCaption =>
+      _normalizeOptionalText(illustrationCaption);
   final CodexBackdropStyle? backdropStyle;
   final bool hasPendingRevision;
   final Map<String, dynamic>? pendingRevision;
@@ -223,6 +347,11 @@ class Artifact {
           ? imageUrls.first.trim()
           : null;
 
+  static String? _normalizeOptionalText(String? raw) {
+    final trimmed = raw?.trim();
+    return (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+  }
+
   Artifact copyWith({
     String? id,
     int? artifactNumber,
@@ -230,6 +359,8 @@ class Artifact {
     String? title,
     String? description,
     AnomalyClass? anomalyClass,
+    String? anomalyClassLabel,
+    bool clearAnomalyClassLabel = false,
     String? anomalyScope,
     String? historicalOrigin,
     String? discovererPerspective,
@@ -239,8 +370,18 @@ class Artifact {
     List<String>? imageUrls,
     String? stagedImageBase64,
     bool clearStagedImage = false,
+    String? illustrationCaption,
+    bool clearIllustrationCaption = false,
+    ArtifactImageFit? illustrationFit,
+    ArtifactImageSize? illustrationSize,
+    ArtifactImageFrameStyle? illustrationFrame,
     List<ArtifactSection>? sectionOrder,
+    Map<String, String>? sectionTitles,
+    Set<ArtifactSection>? hiddenSections,
+    String? redactedIllustrationText,
+    bool clearRedactedIllustrationText = false,
     List<String>? memorandums,
+    bool? memorandumsHidden,
     CodexBackdropStyle? backdropStyle,
     bool clearBackdropStyle = false,
     bool? hasPendingRevision,
@@ -261,6 +402,9 @@ class Artifact {
     title: title ?? this.title,
     description: description ?? this.description,
     anomalyClass: anomalyClass ?? this.anomalyClass,
+    anomalyClassLabel: clearAnomalyClassLabel
+        ? null
+        : (anomalyClassLabel ?? this.anomalyClassLabel),
     anomalyScope: anomalyScope ?? this.anomalyScope,
     historicalOrigin: historicalOrigin ?? this.historicalOrigin,
     discovererPerspective: discovererPerspective ?? this.discovererPerspective,
@@ -271,8 +415,20 @@ class Artifact {
     imageUrls: imageUrls ?? this.imageUrls,
     stagedImageBase64:
         clearStagedImage ? null : (stagedImageBase64 ?? this.stagedImageBase64),
+    illustrationCaption: clearIllustrationCaption
+        ? null
+        : (illustrationCaption ?? this.illustrationCaption),
+    illustrationFit: illustrationFit ?? this.illustrationFit,
+    illustrationSize: illustrationSize ?? this.illustrationSize,
+    illustrationFrame: illustrationFrame ?? this.illustrationFrame,
     sectionOrder: sectionOrder ?? this.sectionOrder,
+    sectionTitles: sectionTitles ?? this.sectionTitles,
+    hiddenSections: hiddenSections ?? this.hiddenSections,
+    redactedIllustrationText: clearRedactedIllustrationText
+        ? null
+        : (redactedIllustrationText ?? this.redactedIllustrationText),
     memorandums: memorandums ?? this.memorandums,
+    memorandumsHidden: memorandumsHidden ?? this.memorandumsHidden,
     backdropStyle: clearBackdropStyle
         ? null
         : (backdropStyle ?? this.backdropStyle),
@@ -295,7 +451,7 @@ class Artifact {
     'title': title,
     'description': description,
     'formattedLabel': formattedLabel,
-    'anomalyClass': anomalyClass.label,
+    'anomalyClass': anomalyClassDisplay,
     'anomalyScope': anomalyScope,
     'historicalOrigin': historicalOrigin,
     'discovererPerspective': discovererPerspective,
@@ -304,8 +460,22 @@ class Artifact {
     'chapterContent': chapterContent,
     'imageUrls': imageUrls,
     'stagedImageBase64': stagedImageBase64,
+    if (customIllustrationCaption != null)
+      'illustrationCaption': customIllustrationCaption,
+    if (illustrationFit != ArtifactImageFit.contain)
+      'illustrationFit': illustrationFit.key,
+    if (illustrationSize != ArtifactImageSize.standard)
+      'illustrationSize': illustrationSize.key,
+    if (illustrationFrame != ArtifactImageFrameStyle.gold)
+      'illustrationFrame': illustrationFrame.key,
     'sectionOrder': sectionOrder.map((s) => s.key).toList(),
+    if (sectionTitles.isNotEmpty) 'sectionTitles': sectionTitles,
+    if (hiddenSections.isNotEmpty)
+      'hiddenSections': hiddenSections.map((s) => s.key).toList(),
+    if (customRedactedCaption != null)
+      'redactedIllustrationText': customRedactedCaption,
     'memorandums': memorandums,
+    if (memorandumsHidden) 'memorandumsHidden': true,
     'backdropStyle': backdropStyle?.toMap(),
     'hasPendingRevision': hasPendingRevision,
     if (pendingRevision != null) 'pendingRevision': pendingRevision,
@@ -329,6 +499,31 @@ class Artifact {
     'updatedAt': updatedAt.toIso8601String(),
   };
 
+  static Map<String, String> parseSectionTitles(Object? raw) {
+    if (raw is! Map) return const {};
+    final cleaned = <String, String>{};
+    raw.forEach((k, v) {
+      final rawKey = k?.toString().trim().toLowerCase() ?? '';
+      final title = v?.toString().trim() ?? '';
+      if (title.isNotEmpty && isValidSectionTitleKey(rawKey)) {
+        cleaned[rawKey] = title;
+      }
+    });
+    return Map.unmodifiable(cleaned);
+  }
+
+  static Set<ArtifactSection> parseHiddenSections(Object? raw) {
+    if (raw is! List) return const {};
+    final parsed = <ArtifactSection>{};
+    for (final item in raw) {
+      final section = ArtifactSection.fromKey(item?.toString());
+      if (section != null && section.isCustomizable) {
+        parsed.add(section);
+      }
+    }
+    return Set.unmodifiable(parsed);
+  }
+
   static List<String> parseMemorandums(Object? raw) {
     if (raw is! List) return const [];
     return List.unmodifiable(
@@ -344,14 +539,22 @@ class Artifact {
   Map<String, dynamic> toRevisionPayload() => {
     'title': title,
     'description': description,
-    'anomalyClass': anomalyClass.label,
+    'anomalyClass': anomalyClassDisplay,
     'historicalOrigin': historicalOrigin,
     'adventurerRecoveryNote': adventurerRecoveryNote,
     'chapterContent': chapterContent,
     'sectionOrder': sectionOrder.map((s) => s.key).toList(),
+    'sectionTitles': sectionTitles,
+    'hiddenSections': hiddenSections.map((s) => s.key).toList(),
+    'redactedIllustrationText': customRedactedCaption,
     'memorandums': memorandums,
+    'memorandumsHidden': memorandumsHidden,
     'backdropStyle': backdropStyle?.toMap(),
     if (stagedImageBase64 != null) 'stagedImageBase64': stagedImageBase64,
+    'illustrationCaption': customIllustrationCaption,
+    'illustrationFit': illustrationFit.key,
+    'illustrationSize': illustrationSize.key,
+    'illustrationFrame': illustrationFrame.key,
   };
 
   Artifact withPendingRevision() {
@@ -362,12 +565,18 @@ class Artifact {
     final revBackdrop = hasBackdropKey
         ? CodexBackdropStyle.tryFromMap(rev['backdropStyle'])
         : backdropStyle;
+    final revRawClass = rev['anomalyClass'] as String?;
     return copyWith(
       title: (rev['title'] as String?) ?? title,
       description: (rev['description'] as String?) ?? description,
-      anomalyClass: rev['anomalyClass'] != null
-          ? AnomalyClass.fromString(rev['anomalyClass'] as String?)
+      anomalyClass: revRawClass != null
+          ? AnomalyClass.fromString(revRawClass)
           : anomalyClass,
+      anomalyClassLabel: revRawClass != null
+          ? _normalizeOptionalText(revRawClass)
+          : anomalyClassLabel,
+      clearAnomalyClassLabel:
+          revRawClass != null && _normalizeOptionalText(revRawClass) == null,
       historicalOrigin:
           (rev['historicalOrigin'] as String?) ?? historicalOrigin,
       adventurerRecoveryNote:
@@ -375,12 +584,42 @@ class Artifact {
       chapterContent: (rev['chapterContent'] as String?) ?? chapterContent,
       stagedImageBase64:
           (rev['stagedImageBase64'] as String?) ?? stagedImageBase64,
+      illustrationCaption: rev.containsKey('illustrationCaption')
+          ? _normalizeOptionalText(rev['illustrationCaption'] as String?)
+          : illustrationCaption,
+      clearIllustrationCaption:
+          rev.containsKey('illustrationCaption') &&
+          _normalizeOptionalText(rev['illustrationCaption'] as String?) == null,
+      illustrationFit: rev.containsKey('illustrationFit')
+          ? ArtifactImageFit.fromKey(rev['illustrationFit'] as String?)
+          : illustrationFit,
+      illustrationSize: rev.containsKey('illustrationSize')
+          ? ArtifactImageSize.fromKey(rev['illustrationSize'] as String?)
+          : illustrationSize,
+      illustrationFrame: rev.containsKey('illustrationFrame')
+          ? ArtifactImageFrameStyle.fromKey(rev['illustrationFrame'] as String?)
+          : illustrationFrame,
       sectionOrder: rawSectionOrder is List
           ? ArtifactSection.normalizeOrder(rawSectionOrder)
           : sectionOrder,
+      sectionTitles: rev.containsKey('sectionTitles')
+          ? parseSectionTitles(rev['sectionTitles'])
+          : sectionTitles,
+      hiddenSections: rev.containsKey('hiddenSections')
+          ? parseHiddenSections(rev['hiddenSections'])
+          : hiddenSections,
+      redactedIllustrationText: rev.containsKey('redactedIllustrationText')
+          ? _normalizeOptionalText(rev['redactedIllustrationText'] as String?)
+          : redactedIllustrationText,
+      clearRedactedIllustrationText:
+          rev.containsKey('redactedIllustrationText') &&
+          _normalizeOptionalText(rev['redactedIllustrationText'] as String?) ==
+              null,
       memorandums: rev.containsKey('memorandums')
           ? parseMemorandums(rev['memorandums'])
           : memorandums,
+      memorandumsHidden:
+          (rev['memorandumsHidden'] as bool?) ?? memorandumsHidden,
       backdropStyle: revBackdrop,
       clearBackdropStyle: hasBackdropKey && rev['backdropStyle'] == null,
     );
@@ -395,12 +634,14 @@ class Artifact {
     };
     final rawImages = map['imageUrls'];
     final rawSectionOrder = map['sectionOrder'];
+    final rawClass = map['anomalyClass'] as String?;
     return Artifact(
       id: id,
       artifactNumber: (map['artifactNumber'] as num?)?.toInt(),
       title: (map['title'] as String?) ?? 'Untitled Artifact',
       description: (map['description'] as String?) ?? '',
-      anomalyClass: AnomalyClass.fromString(map['anomalyClass'] as String?),
+      anomalyClass: AnomalyClass.fromString(rawClass),
+      anomalyClassLabel: _normalizeOptionalText(rawClass),
       anomalyScope: (map['anomalyScope'] as String?) ?? 'Mortal / Localized',
       historicalOrigin: (map['historicalOrigin'] as String?) ?? 'Unknown Era',
       discovererPerspective:
@@ -414,10 +655,28 @@ class Artifact {
           ? rawImages.map((e) => e.toString()).toList()
           : const [],
       stagedImageBase64: map['stagedImageBase64'] as String?,
+      illustrationCaption: _normalizeOptionalText(
+        map['illustrationCaption'] as String?,
+      ),
+      illustrationFit: ArtifactImageFit.fromKey(
+        map['illustrationFit'] as String?,
+      ),
+      illustrationSize: ArtifactImageSize.fromKey(
+        map['illustrationSize'] as String?,
+      ),
+      illustrationFrame: ArtifactImageFrameStyle.fromKey(
+        map['illustrationFrame'] as String?,
+      ),
       sectionOrder: ArtifactSection.normalizeOrder(
         rawSectionOrder is List ? rawSectionOrder : null,
       ),
+      sectionTitles: parseSectionTitles(map['sectionTitles']),
+      hiddenSections: parseHiddenSections(map['hiddenSections']),
+      redactedIllustrationText: _normalizeOptionalText(
+        map['redactedIllustrationText'] as String?,
+      ),
       memorandums: parseMemorandums(map['memorandums']),
+      memorandumsHidden: (map['memorandumsHidden'] as bool?) ?? false,
       backdropStyle: CodexBackdropStyle.tryFromMap(map['backdropStyle']),
       hasPendingRevision: (map['hasPendingRevision'] as bool?) ?? false,
       pendingRevision: parseRevisionMap(map['pendingRevision']),

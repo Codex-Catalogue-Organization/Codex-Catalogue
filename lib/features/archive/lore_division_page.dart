@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../core/markup/codex_markup.dart';
 import '../../core/theme/codex_theme.dart';
 import '../../core/theme/codex_tokens.dart';
 import '../../models/app_user.dart';
@@ -78,13 +80,28 @@ class _LoreDivisionPageState extends ConsumerState<LoreDivisionPage>
     );
     if (ref.read(firebaseReadyProvider)) {
       final fs = ref.read(firestoreServiceProvider);
-      Future<void>.delayed(const Duration(milliseconds: 900), () {
-        fs.awardTruthPointsOnce(
-          userId: user.uid,
-          claimKey: CodexTruthPoints.loreOpenClaim(entry.division, entry.id),
-          points: CodexTruthPoints.storyOpen,
-        );
-      });
+      unawaited(
+        Future<void>.delayed(const Duration(milliseconds: 900), () async {
+          try {
+            final awarded = await fs.awardTruthPointsOnce(
+              userId: user.uid,
+              claimKey: CodexTruthPoints.loreOpenClaim(
+                entry.division,
+                entry.id,
+              ),
+              points: CodexTruthPoints.storyOpen,
+            );
+            if (awarded > 0 && context.mounted) {
+              showCodexToast(
+                context,
+                '✦ +$awarded Truth Points · Log opened',
+              );
+            }
+          } catch (e) {
+            debugPrint('TP open claim failed: $e');
+          }
+        }),
+      );
     }
   }
 
@@ -445,7 +462,7 @@ class _LoreEntryCardState extends State<_LoreEntryCard> {
                       ),
                       const SizedBox(height: 5),
                       Text(
-                        entry.summary,
+                        CodexMarkup.stripTags(entry.summary),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: CodexTypography.body(p.textMuted),

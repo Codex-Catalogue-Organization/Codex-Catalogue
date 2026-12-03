@@ -101,4 +101,25 @@ class CodexMarkupEditingController extends TextEditingController {
       placeholder: placeholder,
     );
   }
+
+  void applyCompositeFormatting({
+    required String replacementText,
+    CodexFontFamily? font,
+    CodexTextScale? size,
+    Color? color,
+    Set<CodexTextEffect> effects = const {},
+    CodexLogLink? link,
+    String placeholder = 'text',
+  }) {
+    value = CodexMarkup.applyCompositeFormatting(
+      value,
+      replacementText: replacementText,
+      font: font,
+      size: size,
+      color: color,
+      effects: effects,
+      link: link,
+      placeholder: placeholder,
+    );
+  }
 }

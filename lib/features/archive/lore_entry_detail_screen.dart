@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../core/markup/codex_markup.dart';
 import '../../core/theme/codex_theme.dart';
 import '../../core/theme/codex_tokens.dart';
 import '../../models/app_user.dart';
@@ -70,11 +71,11 @@ class _LoreEntryDetailScreenState extends ConsumerState<LoreEntryDetailScreen> {
     _completionTracker.start();
   }
 
-  Future<void> _awardReadCompletion() async {
+  Future<bool> _awardReadCompletion() async {
     final ready = ref.read(firebaseReadyProvider);
     final user = ref.read(currentUserProvider).valueOrNull;
-    if (!ready || user == null || widget.previewPendingRevision) return;
-    if (widget.entry.status != ArtifactStatus.approved) return;
+    if (!ready || user == null || widget.previewPendingRevision) return false;
+    if (widget.entry.status != ArtifactStatus.approved) return true;
     try {
       final awarded = await ref
           .read(firestoreServiceProvider)
@@ -89,7 +90,11 @@ class _LoreEntryDetailScreenState extends ConsumerState<LoreEntryDetailScreen> {
       if (awarded > 0 && mounted) {
         showCodexToast(context, '✦ +$awarded Truth Points · Completed reading');
       }
-    } catch (_) {}
+      return true;
+    } catch (e) {
+      debugPrint('TP completion claim failed: $e');
+      return false;
+    }
   }
 
   @override
@@ -127,7 +132,7 @@ class _LoreEntryDetailScreenState extends ConsumerState<LoreEntryDetailScreen> {
               : rawCurrent;
           final p = context.codex;
           final classColor = current.classificationColor;
-          final orderedKeys = _orderedAttributeKeys(current);
+          final orderedKeys = current.orderedAttributeKeys;
           final hasCustomBackdrop = current.backdropStyle?.isCustomized ?? false;
 
           return Scaffold(
@@ -253,74 +258,21 @@ class _LoreEntryDetailScreenState extends ConsumerState<LoreEntryDetailScreen> {
                                         p.textPrimary,
                                       ).copyWith(fontSize: 22),
                                     ),
-                                    const SizedBox(height: 10),
-                                    _LoreMetaRow(
-                                      label: current.division.originFieldLabel,
-                                      value: current.originOrDomain,
-                                    ),
-                                    for (final key in orderedKeys) ...[
-                                      const SizedBox(height: 6),
+                                    if (!current.isFieldHidden(
+                                          LoreEntry.originFieldKey,
+                                        ) &&
+                                        current.originOrDomain
+                                            .trim()
+                                            .isNotEmpty) ...[
+                                      const SizedBox(height: 10),
                                       _LoreMetaRow(
-                                        label: key,
-                                        value: current.attributes[key]!,
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              ),
-                              if (current.summary.trim().isNotEmpty) ...[
-                                const SizedBox(height: 12),
-                                CodexSectionCard(
-                                  padding: const EdgeInsets.all(14),
-                                  borderColor: current.division.accentColor
-                                      .withValues(alpha: 0.45),
-                                  glowColor: current.division.accentColor,
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        'SYNOPSIS',
-                                        style: CodexTypography.artifactId(
-                                          p.accent,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 6),
-                                      Text(
-                                        current.summary,
-                                        style: CodexTypography.body(
-                                          p.textPrimary,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                              const SizedBox(height: 16),
-                              CodexSectionCard(
-                                padding: const EdgeInsets.all(18),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'ARCHIVED DOSSIER',
-                                      style: CodexTypography.artifactId(
-                                        p.accent,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 10),
-                                    if (current.dossierContent.trim().isEmpty)
-                                      Text(
-                                        'No further dossier records transcribed.',
-                                        style: CodexTypography.transcript(
-                                          p.textPrimary,
-                                          fontSize: fontSize,
-                                        ),
-                                      )
-                                    else
-                                      CodexRichText(
-                                        content: current.dossierContent,
-                                        baseFontSize: fontSize,
+                                        label: current.resolvedOriginLabel,
+                                        value: current.originOrDomain,
+                                        fontSize:
+                                            CodexTypography.body(
+                                              p.textPrimary,
+                                            ).fontSize ??
+                                            15.0,
                                         onLinkTap: (link) =>
                                             navigateToCodexLog(
                                               context,
@@ -328,12 +280,127 @@ class _LoreEntryDetailScreenState extends ConsumerState<LoreEntryDetailScreen> {
                                               link,
                                             ),
                                       ),
+                                    ],
+                                    for (final key in orderedKeys) ...[
+                                      const SizedBox(height: 6),
+                                      _LoreMetaRow(
+                                        label: key,
+                                        value: current.attributes[key]!,
+                                        fontSize:
+                                            CodexTypography.body(
+                                              p.textPrimary,
+                                            ).fontSize ??
+                                            15.0,
+                                        onLinkTap: (link) =>
+                                            navigateToCodexLog(
+                                              context,
+                                              ref,
+                                              link,
+                                            ),
+                                      ),
+                                    ],
                                   ],
                                 ),
                               ),
+                              for (final sec in current.loreSectionOrder) ...[
+                                if (sec == ArchiveDivision.loreSectionSummary &&
+                                    !current.isFieldHidden(
+                                      LoreEntry.summarySectionKey,
+                                    ) &&
+                                    current.summary.trim().isNotEmpty) ...[
+                                  const SizedBox(height: 12),
+                                  RepaintBoundary(
+                                    child: CodexSectionCard(
+                                      padding: const EdgeInsets.all(14),
+                                      borderColor: current.division.accentColor
+                                          .withValues(alpha: 0.45),
+                                      glowColor: current.division.accentColor,
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            current.resolvedSummaryTitle,
+                                            style: CodexTypography.artifactId(
+                                              p.accent,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 6),
+                                          CodexRichText(
+                                            content: current.summary,
+                                            baseFontSize:
+                                                CodexTypography.body(
+                                                  p.textPrimary,
+                                                ).fontSize ??
+                                                15.0,
+                                            onLinkTap: (link) =>
+                                                navigateToCodexLog(
+                                                  context,
+                                                  ref,
+                                                  link,
+                                                ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                                if (sec ==
+                                    ArchiveDivision.loreSectionDossier) ...[
+                                  const SizedBox(height: 16),
+                                  RepaintBoundary(
+                                    child: CodexSectionCard(
+                                      padding: const EdgeInsets.all(18),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            current.resolvedDossierTitle,
+                                            style: CodexTypography.artifactId(
+                                              p.accent,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 10),
+                                          if (current.dossierContent
+                                              .trim()
+                                              .isEmpty)
+                                            Text(
+                                              'No further dossier records transcribed.',
+                                              style: CodexTypography.transcript(
+                                                p.textPrimary,
+                                                fontSize: fontSize,
+                                              ),
+                                            )
+                                          else
+                                            CodexRichText(
+                                              content: current.dossierContent,
+                                              baseFontSize: fontSize,
+                                              onLinkTap: (link) =>
+                                                  navigateToCodexLog(
+                                                    context,
+                                                    ref,
+                                                    link,
+                                                  ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
                               CodexMemorandumsList(
                                 memorandums: current.memorandums,
                                 accentColor: current.division.accentColor,
+                                hidden: current.memorandumsHidden,
+                                sectionTitles: current.sectionTitles,
+                                baseFontSize:
+                                    CodexTypography.body(
+                                      p.textPrimary,
+                                    ).fontSize ??
+                                    15.0,
+                                onLinkTap: (link) =>
+                                    navigateToCodexLog(context, ref, link),
                               ),
                             ],
                           ),
@@ -386,24 +453,20 @@ class _LoreEntryDetailScreenState extends ConsumerState<LoreEntryDetailScreen> {
       ),
     );
   }
-
-  List<String> _orderedAttributeKeys(LoreEntry entry) {
-    final ordered = <String>[];
-    for (final k in entry.division.attributeKeys) {
-      if (entry.attributes.containsKey(k)) ordered.add(k);
-    }
-    for (final k in entry.attributes.keys) {
-      if (!ordered.contains(k)) ordered.add(k);
-    }
-    return ordered;
-  }
 }
 
 class _LoreMetaRow extends StatelessWidget {
-  const _LoreMetaRow({required this.label, required this.value});
+  const _LoreMetaRow({
+    required this.label,
+    required this.value,
+    required this.fontSize,
+    this.onLinkTap,
+  });
 
   final String label;
   final String value;
+  final double fontSize;
+  final ValueChanged<CodexLogLink>? onLinkTap;
 
   @override
   Widget build(BuildContext context) {
@@ -416,7 +479,11 @@ class _LoreMetaRow extends StatelessWidget {
           child: Text(label, style: CodexTypography.metadata(p.textMuted)),
         ),
         Expanded(
-          child: Text(value, style: CodexTypography.body(p.textPrimary)),
+          child: CodexRichText(
+            content: value,
+            baseFontSize: fontSize,
+            onLinkTap: onLinkTap,
+          ),
         ),
       ],
     );

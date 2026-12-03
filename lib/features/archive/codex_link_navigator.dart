@@ -45,11 +45,24 @@ Future<void> navigateToCodexLog(
 
     if (user != null && firebaseReady) {
       unawaited(
-        ref.read(firestoreServiceProvider).awardTruthPointsOnce(
-          userId: user.uid,
-          claimKey: CodexTruthPoints.artifactOpenClaim(target.id),
-          points: CodexTruthPoints.storyOpen,
-        ),
+        ref
+            .read(firestoreServiceProvider)
+            .awardTruthPointsOnce(
+              userId: user.uid,
+              claimKey: CodexTruthPoints.artifactOpenClaim(target.id),
+              points: CodexTruthPoints.storyOpen,
+            )
+            .then((awarded) {
+              if (awarded > 0 && context.mounted) {
+                showCodexToast(
+                  context,
+                  '✦ +$awarded Truth Points · Log opened',
+                );
+              }
+            })
+            .catchError((Object e) {
+              debugPrint('TP open claim failed: $e');
+            }),
       );
     }
     final resolvedTarget = target;
@@ -91,11 +104,27 @@ Future<void> navigateToCodexLog(
 
   if (user != null && firebaseReady) {
     unawaited(
-      ref.read(firestoreServiceProvider).awardTruthPointsOnce(
-        userId: user.uid,
-        claimKey: CodexTruthPoints.loreOpenClaim(link.division, loreTarget.id),
-        points: CodexTruthPoints.storyOpen,
-      ),
+      ref
+          .read(firestoreServiceProvider)
+          .awardTruthPointsOnce(
+            userId: user.uid,
+            claimKey: CodexTruthPoints.loreOpenClaim(
+              link.division,
+              loreTarget.id,
+            ),
+            points: CodexTruthPoints.storyOpen,
+          )
+          .then((awarded) {
+            if (awarded > 0 && context.mounted) {
+              showCodexToast(
+                context,
+                '✦ +$awarded Truth Points · Log opened',
+              );
+            }
+          })
+          .catchError((Object e) {
+            debugPrint('TP open claim failed: $e');
+          }),
     );
   }
   final resolvedLore = loreTarget;
@@ -119,7 +148,7 @@ class CodexReadCompletionTracker {
   });
 
   final ScrollController scrollController;
-  final VoidCallback onCompleted;
+  final FutureOr<bool> Function() onCompleted;
   final Duration minDwell;
   final double bottomTolerance;
   final double shortContentThreshold;
@@ -127,6 +156,7 @@ class CodexReadCompletionTracker {
   Timer? _dwellTimer;
   bool _started = false;
   bool _dwellSatisfied = false;
+  bool _inFlight = false;
   bool _completed = false;
   bool _disposed = false;
 
@@ -142,14 +172,27 @@ class CodexReadCompletionTracker {
   }
 
   void _check() {
-    if (_disposed || _completed || !_dwellSatisfied) return;
+    if (_disposed || _completed || _inFlight || !_dwellSatisfied) return;
     if (!scrollController.hasClients) return;
     final pos = scrollController.position;
     final fitsOnScreen = pos.maxScrollExtent <= shortContentThreshold;
     final reachedBottom = pos.pixels >= pos.maxScrollExtent - bottomTolerance;
     if (fitsOnScreen || reachedBottom) {
-      _completed = true;
-      onCompleted();
+      unawaited(_runCompletion());
+    }
+  }
+
+  Future<void> _runCompletion() async {
+    _inFlight = true;
+    try {
+      final ok = await onCompleted();
+      if (!_disposed && ok) {
+        _completed = true;
+      }
+    } catch (_) {
+      // Leave _completed false so a subsequent scroll/retry can succeed.
+    } finally {
+      _inFlight = false;
     }
   }
 

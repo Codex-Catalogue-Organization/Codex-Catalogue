@@ -13,11 +13,64 @@ enum AnomalyClass {
   final String label;
   final Color color;
 
+  /// Neutral gilded accent for anomalies that belong to none of the 4 preset
+  /// tiers (e.g. `???`, `Unclassified`, `Esoteric`).
+  static const Color unclassifiedColor = Color(0xFFC8A96E);
+
+  /// Resolves the matching base tier from either an exact tier name
+  /// (`Beneficial`) or a qualified class label (`Beneficial/Limited`), returning
+  /// `null` when [value] does not belong to any preset category (e.g. `???`).
+  static AnomalyClass? tryFromString(String? value) {
+    final norm = value?.trim().toLowerCase() ?? '';
+    if (norm.isEmpty) return null;
+
+    for (final c in AnomalyClass.values) {
+      if (c.label.toLowerCase() == norm) return c;
+    }
+
+    final head = norm.split('/').first.trim();
+    for (final c in AnomalyClass.values) {
+      if (c.label.toLowerCase() == head) return c;
+    }
+
+    for (final c in AnomalyClass.values) {
+      if (norm.contains(c.label.toLowerCase())) return c;
+    }
+    return null;
+  }
+
+  /// Resolves a base tier for enum storage compatibility, falling back to
+  /// [AnomalyClass.cursed] for legacy callers when a label is unclassified.
   static AnomalyClass fromString(String? value) =>
-      AnomalyClass.values.firstWhere(
-        (e) => e.label.toLowerCase() == value?.trim().toLowerCase(),
-        orElse: () => AnomalyClass.cursed,
-      );
+      tryFromString(value) ?? AnomalyClass.cursed;
+
+  /// Returns the tier badge color for [label], or [unclassifiedColor] when
+  /// [label] does not belong to any preset tier.
+  static Color colorForLabel(String? label) =>
+      tryFromString(label)?.color ?? unclassifiedColor;
+
+  /// Applies [nextBase] to [currentText], preserving any `/qualifier` suffix
+  /// when the current text already starts with a known base class.
+  static String applyBaseSelection(String currentText, AnomalyClass nextBase) {
+    final trimmed = currentText.trim();
+    if (trimmed.isEmpty) return nextBase.label;
+
+    final slashIndex = trimmed.indexOf('/');
+    if (slashIndex == -1) {
+      return nextBase.label;
+    }
+
+    final head = trimmed.substring(0, slashIndex).trim().toLowerCase();
+    final matchesBase = AnomalyClass.values.any(
+      (c) => c.label.toLowerCase() == head,
+    );
+    if (!matchesBase) return nextBase.label;
+
+    final rawHead = trimmed.substring(0, slashIndex);
+    final trailingSpace = rawHead.endsWith(' ') ? ' ' : '';
+    final rest = trimmed.substring(slashIndex);
+    return '${nextBase.label}$trailingSpace$rest';
+  }
 }
 
 @immutable

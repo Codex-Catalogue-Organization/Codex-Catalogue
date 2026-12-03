@@ -263,7 +263,7 @@ class _ArtifactCardState extends State<ArtifactCard> {
     final p = context.codex;
     final art = widget.artifact;
     final isDark = p.mode == CodexThemeMode.dark;
-    final classColor = art.anomalyClass.color;
+    final classColor = art.anomalyClassColor;
 
     return RepaintBoundary(
       child: MouseRegion(
@@ -335,21 +335,27 @@ class _ArtifactCardState extends State<ArtifactCard> {
                               style: CodexTypography.artifactId(p.accent),
                             ),
                           ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 1,
-                            ),
-                            decoration: BoxDecoration(
-                              color: classColor.withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(
-                                color: classColor.withValues(alpha: 0.5),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            flex: 0,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 1,
                               ),
-                            ),
-                            child: Text(
-                              art.anomalyClass.label,
-                              style: CodexTypography.badge(classColor),
+                              decoration: BoxDecoration(
+                                color: classColor.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: classColor.withValues(alpha: 0.5),
+                                ),
+                              ),
+                              child: Text(
+                                art.anomalyClassDisplay,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: CodexTypography.badge(classColor),
+                              ),
                             ),
                           ),
                         ],
@@ -432,30 +438,68 @@ class CodexIllustrationFrame extends StatelessWidget {
     this.maxHeight = 320,
     this.onTap,
     this.borderColor,
+    this.showBorder = true,
+    this.backgroundColor,
+    this.fitCover = false,
   });
 
   final Widget child;
   final double maxHeight;
   final VoidCallback? onTap;
   final Color? borderColor;
+  final bool showBorder;
+  final Color? backgroundColor;
+  final bool fitCover;
+
+  static ({Color? borderColor, bool showBorder}) resolveFrameStyle(
+    CodexPalette p,
+    ArtifactImageFrameStyle frame,
+    Color anomalyColor,
+  ) => switch (frame) {
+    ArtifactImageFrameStyle.gold => (
+      borderColor: p.accent.withValues(alpha: 0.78),
+      showBorder: true,
+    ),
+    ArtifactImageFrameStyle.anomaly => (
+      borderColor: anomalyColor.withValues(alpha: 0.85),
+      showBorder: true,
+    ),
+    ArtifactImageFrameStyle.crimson ||
+    ArtifactImageFrameStyle.classified => (
+      borderColor: p.danger.withValues(alpha: 0.85),
+      showBorder: true,
+    ),
+    ArtifactImageFrameStyle.minimal => (borderColor: null, showBorder: false),
+  };
 
   @override
   Widget build(BuildContext context) {
     final p = context.codex;
     final frame = Container(
       width: double.infinity,
-      constraints: BoxConstraints(minHeight: 120, maxHeight: maxHeight),
+      constraints: BoxConstraints(
+        minHeight: fitCover ? maxHeight : 120,
+        maxHeight: maxHeight,
+      ),
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        color: p.surface,
+        color: backgroundColor ?? (showBorder ? p.surface : Colors.transparent),
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(
-          color: borderColor ?? p.accent.withValues(alpha: 0.78),
-        ),
+        border: showBorder
+            ? Border.all(
+                color: borderColor ?? p.accent.withValues(alpha: 0.78),
+              )
+            : null,
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(5),
-        child: Center(child: child),
+        child: fitCover
+            ? SizedBox(
+                width: double.infinity,
+                height: maxHeight,
+                child: child,
+              )
+            : Center(child: child),
       ),
     );
 
@@ -496,13 +540,25 @@ class CodexIllustrationFrame extends StatelessWidget {
 }
 
 class CorruptedVisionFallback extends StatelessWidget {
-  const CorruptedVisionFallback({super.key, this.height = 150});
+  const CorruptedVisionFallback({
+    super.key,
+    this.height = 150,
+    this.caption,
+  });
 
   final double height;
+  final String? caption;
+
+  static const defaultCaption =
+      '[VISION FRAGMENT CORRUPTED]\nVISUAL DATA REDACTED';
 
   @override
   Widget build(BuildContext context) {
     final p = context.codex;
+    final trimmed = caption?.trim();
+    final label = (trimmed != null && trimmed.isNotEmpty)
+        ? trimmed
+        : defaultCaption;
     return Container(
       height: height,
       width: double.infinity,
@@ -527,6 +583,7 @@ class CorruptedVisionFallback extends StatelessWidget {
             ),
           ),
           Container(
+            margin: const EdgeInsets.symmetric(horizontal: 16),
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             decoration: BoxDecoration(
               color: p.background.withValues(alpha: 0.88),
@@ -534,12 +591,137 @@ class CorruptedVisionFallback extends StatelessWidget {
               border: Border.all(color: p.danger.withValues(alpha: 0.7)),
             ),
             child: Text(
-              '[VISION FRAGMENT CORRUPTED]\nVISUAL DATA REDACTED',
+              label,
               textAlign: TextAlign.center,
               style: CodexTypography.fallbackCaption(p.danger),
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Veils a classified relic illustration behind Level 5+ clearance until
+/// tapped/revealed by a Level 5+ user.
+class CodexClassifiedImageVeil extends StatefulWidget {
+  const CodexClassifiedImageVeil({
+    super.key,
+    required this.child,
+    required this.viewerLevel,
+    this.onRevealedInspect,
+  });
+
+  final Widget child;
+  final int viewerLevel;
+  final VoidCallback? onRevealedInspect;
+
+  @override
+  State<CodexClassifiedImageVeil> createState() =>
+      _CodexClassifiedImageVeilState();
+}
+
+class _CodexClassifiedImageVeilState extends State<CodexClassifiedImageVeil> {
+  bool _revealed = false;
+
+  bool get _canReveal => widget.viewerLevel >= 5;
+  bool get _isRevealed => _revealed && _canReveal;
+
+  @override
+  void didUpdateWidget(covariant CodexClassifiedImageVeil oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_revealed && !_canReveal) _revealed = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.codex;
+    if (_isRevealed) {
+      return Stack(
+        alignment: Alignment.topLeft,
+        children: [
+          GestureDetector(
+            onTap: widget.onRevealedInspect,
+            child: widget.child,
+          ),
+          Padding(
+            padding: const EdgeInsets.all(8),
+            child: GestureDetector(
+              onTap: () => setState(() => _revealed = false),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: p.background.withValues(alpha: 0.84),
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(
+                    color: AnomalyClass.beneficial.color.withValues(alpha: 0.7),
+                  ),
+                ),
+                child: Text(
+                  '🔓 DECLASSIFIED · LV.5+ (TAP TO SEAL)',
+                  style: CodexTypography.badge(AnomalyClass.beneficial.color),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: () {
+          if (!_canReveal) {
+            showCodexToast(
+              context,
+              'Clearance Level 5+ required to reveal classified visual.',
+            );
+            return;
+          }
+          setState(() => _revealed = true);
+        },
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            ImageFiltered(
+              imageFilter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+              child: widget.child,
+            ),
+            Positioned.fill(
+              child: Container(color: p.background.withValues(alpha: 0.62)),
+            ),
+            Container(
+              margin: const EdgeInsets.symmetric(horizontal: 16),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              decoration: BoxDecoration(
+                color: p.surface.withValues(alpha: 0.94),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: p.danger.withValues(alpha: 0.85)),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    _canReveal
+                        ? Icons.lock_open_rounded
+                        : Icons.lock_outline_rounded,
+                    size: 18,
+                    color: p.danger,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    _canReveal
+                        ? '[CLASSIFIED VISUAL · LV.5+ VERIFIED]\nTAP TO DECLASSIFY'
+                        : '[CLASSIFIED VISUAL]\nLEVEL 5+ CLEARANCE REQUIRED',
+                    textAlign: TextAlign.center,
+                    style: CodexTypography.fallbackCaption(p.danger),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

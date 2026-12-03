@@ -68,6 +68,7 @@ class _RelicCropDialogState extends State<_RelicCropDialog> {
   Rect _dragStartNorm = Rect.zero;
   Offset _dragStartLocal = Offset.zero;
   Rect _lastImageRect = Rect.zero;
+  late final bool _isGif = CodexImageProcessor.isGif(widget.rawBytes);
 
   static const double _minCropFraction = 0.14;
 
@@ -329,7 +330,9 @@ class _RelicCropDialogState extends State<_RelicCropDialog> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'Drag corners to crop or move inside frame · $cropSummary',
+                          _isGif
+                              ? 'GIF detected · Keep Free (Full) to animate (≤${CodexImageProcessor.formatByteSize(CodexImageProcessor.hardCeilingBytes)}), or crop to save a static PNG.'
+                              : 'Drag corners to crop or move inside frame · $cropSummary',
                           style: CodexTypography.metadata(p.textMuted),
                         ),
                       ],
@@ -406,10 +409,20 @@ class _RelicCropDialogState extends State<_RelicCropDialog> {
                                 children: [
                                   Positioned.fromRect(
                                     rect: imgRect,
-                                    child: RawImage(
-                                      image: img,
-                                      fit: BoxFit.fill,
-                                    ),
+                                    child: _isGif &&
+                                            widget.preDecodedImage == null
+                                        ? Image.memory(
+                                            widget.rawBytes,
+                                            fit: BoxFit.fill,
+                                            errorBuilder: (_, _, _) => RawImage(
+                                              image: img,
+                                              fit: BoxFit.fill,
+                                            ),
+                                          )
+                                        : RawImage(
+                                            image: img,
+                                            fit: BoxFit.fill,
+                                          ),
                                   ),
                                   CustomPaint(
                                     painter: _CropOverlayPainter(

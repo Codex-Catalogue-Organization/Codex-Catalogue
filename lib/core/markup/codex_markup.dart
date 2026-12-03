@@ -107,13 +107,25 @@ enum CodexTextEffect {
   runic('runic', 'Runic Cipher', isStatic: false),
   caesar('caesar', 'Shift Cipher', isStatic: false),
   morse('morse', 'Signal Cipher', isStatic: false),
-  redacted('redacted', 'Redacted', isStatic: false);
+  redacted('redacted', 'Redacted', isStatic: false),
 
-  const CodexTextEffect(this.tagValue, this.label, {required this.isStatic});
+  // Clearance-gated classified redaction effects (Level 5+ reveal only)
+  expunged('expunged', 'Data Expunged', isStatic: false, minRevealLevel: 5),
+  corrupted('corrupted', 'Data Corrupted', isStatic: false, minRevealLevel: 5);
+
+  const CodexTextEffect(
+    this.tagValue,
+    this.label, {
+    required this.isStatic,
+    this.minRevealLevel,
+  });
 
   final String tagValue;
   final String label;
   final bool isStatic;
+  final int? minRevealLevel;
+
+  bool get isClassified => minRevealLevel != null;
 
   static CodexTextEffect? fromTag(String raw) {
     final key = raw.trim().toLowerCase();
@@ -356,10 +368,17 @@ abstract final class CodexMarkup {
         }(),
       };
 
-  static String stripTags(String input) {
+  static String stripTags(String input, {bool maskClassified = false}) {
     final buffer = StringBuffer();
     for (final seg in parse(input)) {
-      buffer.write(seg.text);
+      if (maskClassified && seg.effects.contains(CodexTextEffect.expunged)) {
+        buffer.write('[DATA EXPUNGED]');
+      } else if (maskClassified &&
+          seg.effects.contains(CodexTextEffect.corrupted)) {
+        buffer.write('[DATA CORRUPTED]');
+      } else {
+        buffer.write(seg.text);
+      }
     }
     return buffer.toString();
   }
@@ -498,6 +517,270 @@ abstract final class CodexMarkup {
     );
   }
 
+  /// Counts plain-text occurrences of [target] inside [value]'s active
+  /// selection (or the entire document when collapsed) while skipping `[...]`
+  /// markup tags and segments already tagged with `expunged` or `corrupted`.
+  static int countAutoMaskMatches(
+    TextEditingValue value, {
+    required String target,
+    bool caseSensitive = false,
+  }) => _findAutoMaskRanges(
+    value,
+    target: target,
+    caseSensitive: caseSensitive,
+  ).length;
+
+  /// Automatically wraps every plain-text occurrence of specific letters or
+  /// substrings matching [target] with `[fx=<effect>]...[/fx]` inside the active
+  /// selection (or entire document when selection is collapsed).
+  static TextEditingValue wrapOccurrences(
+    TextEditingValue value, {
+    required String target,
+    CodexTextEffect effect = CodexTextEffect.expunged,
+    bool caseSensitive = false,
+  }) {
+    final ranges = _findAutoMaskRanges(
+      value,
+      target: target,
+      caseSensitive: caseSensitive,
+    );
+    if (ranges.isEmpty) return value;
+
+    final open = '[fx=${effect.tagValue}]';
+    const close = '[/fx]';
+    final text = value.text;
+    final buf = StringBuffer();
+    var cursor = 0;
+    for (final r in ranges) {
+      buf.write(text.substring(cursor, r.start));
+      buf.write(open);
+      buf.write(text.substring(r.start, r.end));
+      buf.write(close);
+      cursor = r.end;
+    }
+    buf.write(text.substring(cursor));
+    final nextText = buf.toString();
+    final added = ranges.length * (open.length + close.length);
+
+    final sel = value.selection;
+    final nextSel = sel.isValid && !sel.isCollapsed
+        ? TextSelection(
+            baseOffset: sel.start.clamp(0, nextText.length),
+            extentOffset: (sel.end + added).clamp(0, nextText.length),
+          )
+        : TextSelection.collapsed(
+            offset: (ranges.last.end + added).clamp(0, nextText.length),
+          );
+    return value.copyWith(
+      text: nextText,
+      selection: nextSel,
+      composing: TextRange.empty,
+    );
+  }
+
+  static List<({int start, int end})> _findAutoMaskRanges(
+    TextEditingValue value, {
+    required String target,
+    bool caseSensitive = false,
+  }) {
+    if (target.isEmpty) return const [];
+    final text = value.text;
+    final sel = value.selection;
+    final hasSel =
+        sel.isValid && sel.start >= 0 && sel.end <= text.length && !sel.isCollapsed;
+    final rangeStart = hasSel ? sel.start : 0;
+    final rangeEnd = hasSel ? sel.end : text.length;
+
+    final needle = caseSensitive ? target : target.toLowerCase();
+    final matches = <({int start, int end})>[];
+    final fxStack = <Set<CodexTextEffect>>[];
+
+    var i = 0;
+    while (i < rangeEnd) {
+      if (text.codeUnitAt(i) == 0x5B /* '[' */) {
+        final closeBracket = text.indexOf(']', i + 1);
+        if (closeBracket != -1) {
+          final rawTag = text.substring(i + 1, closeBracket).trim();
+          final lower = rawTag.toLowerCase();
+          if (lower == '/fx' && fxStack.isNotEmpty) {
+            fxStack.removeLast();
+          } else if (lower.startsWith('fx=')) {
+            final parsed =
+                CodexTextEffect.parseList(rawTag.substring(3)) ?? const {};
+            fxStack.add(parsed);
+          }
+          i = closeBracket + 1;
+          continue;
+        }
+      }
+
+      final alreadyClassified = fxStack.any(
+        (s) =>
+            s.contains(CodexTextEffect.expunged) ||
+            s.contains(CodexTextEffect.corrupted),
+      );
+      if (i >= rangeStart &&
+          !alreadyClassified &&
+          i + target.length <= rangeEnd) {
+        final slice = text.substring(i, i + target.length);
+        final cmp = caseSensitive ? slice : slice.toLowerCase();
+        if (cmp == needle && !slice.contains('[') && !slice.contains(']')) {
+          matches.add((start: i, end: i + target.length));
+          i += target.length;
+          continue;
+        }
+      }
+      i++;
+    }
+    return matches;
+  }
+
+  /// Inspects active formatting tags wrapping or contained inside [value]'s
+  /// current selection, along with the tag-stripped selected plain text.
+  static ({
+    CodexFontFamily? font,
+    CodexTextScale? size,
+    Color? color,
+    Set<CodexTextEffect> effects,
+    CodexLogLink? link,
+    String selectedPlainText,
+  })
+  inspectSelectionStyles(TextEditingValue value) {
+    final text = value.text;
+    final sel = value.selection;
+    final hasValid =
+        sel.isValid && sel.start >= 0 && sel.end <= text.length && sel.start < sel.end;
+    final rawSelected = hasValid ? text.substring(sel.start, sel.end) : '';
+    final plain = stripTags(rawSelected);
+
+    final enclosingFont = findEnclosingTag(value, 'font');
+    final enclosingSize = findEnclosingTag(value, 'size');
+    final enclosingColor = findEnclosingTag(value, 'color');
+    final enclosingFx = findEnclosingTag(value, 'fx');
+    final enclosingLink = findEnclosingTag(value, 'link');
+
+    var font =
+        enclosingFont == null ? null : CodexFontFamily.fromTag(enclosingFont.value);
+    var size =
+        enclosingSize == null ? null : CodexTextScale.fromTag(enclosingSize.value);
+    var color = enclosingColor == null ? null : tryParseColor(enclosingColor.value);
+    var effects = enclosingFx == null
+        ? <CodexTextEffect>{}
+        : (CodexTextEffect.parseList(enclosingFx.value) ?? <CodexTextEffect>{});
+    var link =
+        enclosingLink == null ? null : CodexLogLink.tryParse(enclosingLink.value);
+
+    if (rawSelected.isNotEmpty) {
+      final segs = parse(rawSelected);
+      for (final seg in segs) {
+        if (seg.text.isEmpty) continue;
+        font ??= seg.font;
+        size ??= seg.scale;
+        color ??= seg.color;
+        if (effects.isEmpty && seg.effects.isNotEmpty) {
+          effects = Set<CodexTextEffect>.of(seg.effects);
+        }
+        link ??= seg.link;
+        break;
+      }
+    }
+
+    return (
+      font: font,
+      size: size,
+      color: color,
+      effects: effects,
+      link: link,
+      selectedPlainText: plain,
+    );
+  }
+
+  /// Replaces the selected range (and any enclosing style tags of the five
+  /// supported kinds) with [replacementText] wrapped in the chosen [font],
+  /// [size], [color], [effects], and [link] tags in one operation.
+  static TextEditingValue applyCompositeFormatting(
+    TextEditingValue value, {
+    required String replacementText,
+    CodexFontFamily? font,
+    CodexTextScale? size,
+    Color? color,
+    Set<CodexTextEffect> effects = const {},
+    CodexLogLink? link,
+    String placeholder = 'text',
+  }) {
+    var current = value;
+    if (!current.selection.isValid ||
+        current.selection.start < 0 ||
+        current.selection.end > current.text.length) {
+      final end = current.text.length;
+      current = current.copyWith(
+        selection: TextSelection.collapsed(offset: end),
+        composing: TextRange.empty,
+      );
+    }
+
+    const kinds = ['fx', 'color', 'size', 'font', 'link'];
+    for (final kind in kinds) {
+      while (findEnclosingTag(current, kind) != null) {
+        current = applySingleOrReplaceTag(current, tagName: kind, tagValue: null);
+      }
+      current = _stripKindInsideSelection(current, kind);
+    }
+
+    final text = current.text;
+    final sel = current.selection;
+    final start = sel.start.clamp(0, text.length);
+    final end = sel.end.clamp(0, text.length);
+    final inner = replacementText.isEmpty ? placeholder : replacementText;
+
+    final openPrefix = StringBuffer();
+    final closeSuffix = StringBuffer();
+    final closers = <String>[];
+
+    if (link != null) {
+      openPrefix.write('[link=${link.division.firestoreCollection ?? 'artifacts'}:${link.entryId}]');
+      closers.add('[/link]');
+    }
+    if (font != null) {
+      openPrefix.write('[font=${font.tagValue}]');
+      closers.add('[/font]');
+    }
+    if (size != null) {
+      openPrefix.write('[size=${size.tagValue}]');
+      closers.add('[/size]');
+    }
+    if (color != null) {
+      openPrefix.write('[color=${formatColorHex(color)}]');
+      closers.add('[/color]');
+    }
+    if (effects.isNotEmpty) {
+      final ordered = CodexTextEffect.values
+          .where(effects.contains)
+          .map((e) => e.tagValue)
+          .join(',');
+      if (ordered.isNotEmpty) {
+        openPrefix.write('[fx=$ordered]');
+        closers.add('[/fx]');
+      }
+    }
+
+    for (final close in closers.reversed) {
+      closeSuffix.write(close);
+    }
+
+    final open = openPrefix.toString();
+    final replacement = '$open$inner$closeSuffix';
+    final nextText = text.replaceRange(start, end, replacement);
+    final innerStart = start + open.length;
+    final innerEnd = innerStart + inner.length;
+
+    return current.copyWith(
+      text: nextText,
+      selection: TextSelection(baseOffset: innerStart, extentOffset: innerEnd),
+      composing: TextRange.empty,
+    );
+  }
+
   static TextEditingValue _stripKindInsideSelection(
     TextEditingValue value,
     String tagName,
@@ -620,6 +903,7 @@ abstract final class CodexMarkup {
 
 abstract final class CodexCipher {
   static const _jumbledAlphabet = 'ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃᛇᛈᛉᛊᛏᛒᛖᛗ#%?&§∆ΨΩ';
+  static const _corruptedAlphabet = '▓▒░∆§#@%!?*╬╫╪';
   static const _runeAlphabet = 'ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃᛇᛈᛉᛊᛏᛒᛖᛗᛚᛜᛞᛟ';
   static const _morseTable = <String, String>{
     'A': '·−',
@@ -659,6 +943,30 @@ abstract final class CodexCipher {
     '8': '−−−··',
     '9': '−−−−·',
   };
+
+  static String toExpunged(String source) {
+    final buf = StringBuffer();
+    for (var i = 0; i < source.length; i++) {
+      final ch = source[i];
+      buf.write(ch.trim().isEmpty ? ch : '█');
+    }
+    return buf.toString();
+  }
+
+  static String toCorrupted(String source, int tick) {
+    final buf = StringBuffer();
+    for (var i = 0; i < source.length; i++) {
+      final ch = source[i];
+      if (ch.trim().isEmpty) {
+        buf.write(ch);
+      } else {
+        final idx =
+            (i * 29 + tick * 19 + ch.codeUnitAt(0)) % _corruptedAlphabet.length;
+        buf.write(_corruptedAlphabet[idx]);
+      }
+    }
+    return buf.toString();
+  }
 
   static String toJumbled(String source, int tick) {
     final buf = StringBuffer();

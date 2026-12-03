@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/theme/codex_theme.dart';
@@ -42,6 +43,9 @@ class _ArtifactsArchivePageState extends ConsumerState<ArtifactsArchivePage>
   List<String>? _lastConfigEras;
   List<Artifact>? _lastAllArtifacts;
   List<String> _cachedEras = const [];
+  List<String>? _lastConfigClasses;
+  List<Artifact>? _lastClassArtifacts;
+  List<String> _cachedCustomClasses = const [];
 
   @override
   bool get wantKeepAlive => true;
@@ -76,13 +80,25 @@ class _ArtifactsArchivePageState extends ConsumerState<ArtifactsArchivePage>
     );
     if (ref.read(firebaseReadyProvider)) {
       final fs = ref.read(firestoreServiceProvider);
-      Future<void>.delayed(const Duration(milliseconds: 900), () {
-        fs.awardTruthPointsOnce(
-          userId: user.uid,
-          claimKey: CodexTruthPoints.artifactOpenClaim(artifact.id),
-          points: CodexTruthPoints.storyOpen,
-        );
-      });
+      unawaited(
+        Future<void>.delayed(const Duration(milliseconds: 900), () async {
+          try {
+            final awarded = await fs.awardTruthPointsOnce(
+              userId: user.uid,
+              claimKey: CodexTruthPoints.artifactOpenClaim(artifact.id),
+              points: CodexTruthPoints.storyOpen,
+            );
+            if (awarded > 0 && context.mounted) {
+              showCodexToast(
+                context,
+                '✦ +$awarded Truth Points · Log opened',
+              );
+            }
+          } catch (e) {
+            debugPrint('TP open claim failed: $e');
+          }
+        }),
+      );
     }
   }
 
@@ -99,6 +115,7 @@ class _ArtifactsArchivePageState extends ConsumerState<ArtifactsArchivePage>
             return a.title.toLowerCase().contains(q) ||
                 a.bracketedCode.toLowerCase().contains(q) ||
                 a.numberCode.contains(q) ||
+                a.anomalyClassDisplay.toLowerCase().contains(q) ||
                 a.historicalOrigin.toLowerCase().contains(q);
           }).toList();
 
@@ -154,18 +171,61 @@ class _ArtifactsArchivePageState extends ConsumerState<ArtifactsArchivePage>
     return result;
   }
 
+  List<String> _buildDynamicCustomClasses(
+    List<String> configClasses,
+    List<Artifact> arts,
+  ) {
+    if (identical(configClasses, _lastConfigClasses) &&
+        identical(arts, _lastClassArtifacts)) {
+      return _cachedCustomClasses;
+    }
+    final baseLabels = {
+      for (final c in AnomalyClass.values) c.label.toLowerCase(),
+    };
+    final seen = <String>{...baseLabels};
+    final result = <String>[];
+
+    void addClass(String raw) {
+      final trimmed = raw.trim();
+      if (trimmed.isEmpty) return;
+      if (seen.add(trimmed.toLowerCase())) result.add(trimmed);
+    }
+
+    for (final cls in configClasses) {
+      addClass(cls);
+    }
+    final discovered = <String>[];
+    for (final art in arts) {
+      final label = art.anomalyClassDisplay.trim();
+      if (label.isNotEmpty && !seen.contains(label.toLowerCase())) {
+        discovered.add(label);
+      }
+    }
+    discovered.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    for (final cls in discovered) {
+      addClass(cls);
+    }
+    _lastConfigClasses = configClasses;
+    _lastClassArtifacts = arts;
+    _cachedCustomClasses = result;
+    return result;
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
     final p = context.codex;
     final selectedClass = ref.watch(selectedAnomalyClassProvider);
     final selectedEra = ref.watch(selectedEraProvider);
+    final config = ref.watch(loreConfigProvider).valueOrNull;
     final configEras =
-        ref.watch(loreConfigProvider).valueOrNull?.historicalOrigins ??
+        config?.historicalOrigins ??
         const ['Ancient Egypt', 'Rome', 'Athens', 'Multiverse'];
+    final configClasses = config?.anomalyClasses ?? const <String>[];
     final allArtifacts =
         ref.watch(approvedArtifactsProvider).valueOrNull ?? const <Artifact>[];
     final loreConfig = _buildDynamicEras(configEras, allArtifacts);
+    final customClasses = _buildDynamicCustomClasses(configClasses, allArtifacts);
     final artifactsAsync = ref.watch(filteredArtifactsProvider);
     final user = ref.watch(currentUserProvider).valueOrNull;
 
@@ -222,7 +282,7 @@ class _ArtifactsArchivePageState extends ConsumerState<ArtifactsArchivePage>
             onChanged: (v) => setState(() => _query = v),
             style: CodexTypography.body(p.textPrimary),
             decoration: InputDecoration(
-              hintText: 'Search by artifact title, [0417], or origin...',
+              hintText: 'Search by title, [0417], class, or origin...',
               prefixIcon: Icon(Icons.search, size: 18, color: p.textMuted),
               suffixIcon: _query.isEmpty
                   ? null
@@ -265,11 +325,22 @@ class _ArtifactsArchivePageState extends ConsumerState<ArtifactsArchivePage>
                 for (final c in AnomalyClass.values) ...[
                   CodexChip(
                     label: c.label,
-                    selected: selectedClass == c,
+                    selected: selectedClass == c.label,
                     dotColor: c.color,
                     onTap: () =>
                         ref.read(selectedAnomalyClassProvider.notifier).state =
-                            selectedClass == c ? null : c,
+                            selectedClass == c.label ? null : c.label,
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                for (final cls in customClasses) ...[
+                  CodexChip(
+                    label: cls,
+                    selected: selectedClass == cls,
+                    dotColor: AnomalyClass.colorForLabel(cls),
+                    onTap: () =>
+                        ref.read(selectedAnomalyClassProvider.notifier).state =
+                            selectedClass == cls ? null : cls,
                   ),
                   const SizedBox(width: 6),
                 ],

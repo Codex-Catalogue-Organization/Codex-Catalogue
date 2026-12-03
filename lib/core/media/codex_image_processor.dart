@@ -33,6 +33,15 @@ abstract final class CodexImageProcessor {
 
   /// Detects binary container format from magic bytes.
   static String detectExtension(Uint8List bytes) {
+    if (bytes.length >= 6 &&
+        bytes[0] == 0x47 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x38 &&
+        (bytes[4] == 0x37 || bytes[4] == 0x39) &&
+        bytes[5] == 0x61) {
+      return 'gif';
+    }
     if (bytes.length >= 4 &&
         bytes[0] == 0x89 &&
         bytes[1] == 0x50 &&
@@ -53,6 +62,8 @@ abstract final class CodexImageProcessor {
     }
     return 'jpg';
   }
+
+  static bool isGif(Uint8List bytes) => detectExtension(bytes) == 'gif';
 
   static String formatByteSize(int bytes) {
     if (bytes < 1024) return '$bytes B';
@@ -138,6 +149,23 @@ abstract final class CodexImageProcessor {
         decoded.height.toDouble(),
       );
       final fullFrame = _isFullFrame(normalizedCropRect);
+      final detectedExt = detectExtension(rawBytes);
+
+      // Preserve animated GIF streams intact when kept full-frame within ceiling.
+      if (detectedExt == 'gif' && fullFrame) {
+        if (rawBytes.lengthInBytes > hardCeilingBytes) {
+          throw FormatException(
+            'GIF exceeds the ${formatByteSize(hardCeilingBytes)} storage limit. '
+            'Use a smaller GIF or crop to extract a static frame.',
+          );
+        }
+        return PreparedCodexImage(
+          bytes: rawBytes,
+          width: decoded.width,
+          height: decoded.height,
+          extension: 'gif',
+        );
+      }
 
       if (fullFrame &&
           decoded.width <= targetMaxDimension &&
@@ -147,7 +175,7 @@ abstract final class CodexImageProcessor {
           bytes: rawBytes,
           width: decoded.width,
           height: decoded.height,
-          extension: detectExtension(rawBytes),
+          extension: detectedExt,
         );
       }
 

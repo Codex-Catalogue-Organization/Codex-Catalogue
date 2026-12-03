@@ -37,8 +37,8 @@ class CodexReadingPortalMetadata {
       CodexReadingPortalMetadata(
         codeLabel: artifact.bracketedCode,
         title: artifact.title,
-        classificationLabel: artifact.anomalyClass.label,
-        accentColor: artifact.anomalyClass.color,
+        classificationLabel: artifact.anomalyClassDisplay,
+        accentColor: artifact.anomalyClassColor,
         backdropStyle: artifact.backdropStyle,
         imageUrl: artifact.primaryImageUrl,
         stagedImageBase64: artifact.stagedImageBase64,
@@ -77,7 +77,7 @@ class CodexReadingPortalMetadata {
       classificationLabel: isRevision
           ? 'Preparing revision workbench'
           : 'New Transcription',
-      accentColor: revArt?.anomalyClass.color ??
+      accentColor: revArt?.anomalyClassColor ??
           revLore?.classificationColor ??
           CodexPalette.dark.accent,
       backdropStyle: revArt?.backdropStyle ?? revLore?.backdropStyle,

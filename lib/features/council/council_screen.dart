@@ -1037,17 +1037,19 @@ class _CouncilItem {
       division: ArchiveDivision.artifacts,
       title: p.title,
       subtitlePending: a.hasPendingRevision
-          ? 'Revision · [${a.numberCode}] · ${p.anomalyClass.label} · ${p.historicalOrigin}'
-          : '${p.anomalyClass.label} · ${p.historicalOrigin}',
+          ? 'Revision · [${a.numberCode}] · ${p.anomalyClassDisplay} · ${p.historicalOrigin}'
+          : '${p.anomalyClassDisplay} · ${p.historicalOrigin}',
       subtitlePublished:
-          '${a.anomalyClass.label} · ${a.historicalOrigin} · [${a.numberCode}]',
-      glowColor: p.anomalyClass.color,
+          '${a.anomalyClassDisplay} · ${a.historicalOrigin} · [${a.numberCode}]',
+      glowColor: p.anomalyClassColor,
       assignedNumber: a.artifactNumber,
       isOfficialCanon: a.isOfficialCanon,
       hasPendingRevision: a.hasPendingRevision,
-      summaryText: p.description.trim(),
-      bodyText: CodexMarkup.stripTags(p.chapterContent),
-      memorandums: p.memorandums,
+      summaryText: p.isSectionHidden(ArtifactSection.description)
+          ? ''
+          : CodexMarkup.stripTags(p.description, maskClassified: true).trim(),
+      bodyText: CodexMarkup.stripTags(p.chapterContent, maskClassified: true),
+      memorandums: p.memorandumsHidden ? const [] : p.memorandums,
       stagedImageBase64: p.stagedImageBase64,
       artifact: a,
     );
@@ -1069,8 +1071,8 @@ class _CouncilItem {
       isOfficialCanon: e.isOfficialCanon,
       hasPendingRevision: e.hasPendingRevision,
       summaryText: p.summary.trim(),
-      bodyText: CodexMarkup.stripTags(p.dossierContent),
-      memorandums: p.memorandums,
+      bodyText: CodexMarkup.stripTags(p.dossierContent, maskClassified: true),
+      memorandums: p.memorandumsHidden ? const [] : p.memorandums,
       stagedImageBase64: null,
       loreEntry: e,
     );
@@ -1617,7 +1619,10 @@ class _ReviewPreviewSection extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  item.memorandums.last,
+                  CodexMarkup.stripTags(
+                    item.memorandums.last,
+                    maskClassified: true,
+                  ),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: CodexTypography.metadata(p.textMuted),

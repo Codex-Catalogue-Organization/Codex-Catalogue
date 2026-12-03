@@ -85,9 +85,7 @@ final readerThemeOverrideProvider = StateProvider<CodexThemeMode?>(
 final readerBackdropEnabledProvider = StateProvider<bool>((ref) => true);
 final readerFontSizeProvider = StateProvider<double>((ref) => 17.0);
 
-final selectedAnomalyClassProvider = StateProvider<AnomalyClass?>(
-  (ref) => null,
-);
+final selectedAnomalyClassProvider = StateProvider<String?>((ref) => null);
 final selectedEraProvider = StateProvider<String?>((ref) => null);
 
 final filteredArtifactsProvider = Provider<AsyncValue<List<Artifact>>>((ref) {
@@ -96,9 +94,18 @@ final filteredArtifactsProvider = Provider<AsyncValue<List<Artifact>>>((ref) {
   final selectedEra = ref.watch(selectedEraProvider);
 
   return asyncList.whenData((items) {
+    final classQuery = selectedClass?.trim().toLowerCase();
+    final isBaseTier =
+        classQuery != null &&
+        AnomalyClass.values.any((c) => c.label.toLowerCase() == classQuery);
     return items.where((a) {
       if (a.visibility == ArtifactVisibility.hidden) return false;
-      final matchClass = selectedClass == null || a.anomalyClass == selectedClass;
+      final matchClass =
+          classQuery == null ||
+          classQuery.isEmpty ||
+          (isBaseTier
+              ? a.matchedBaseAnomalyClass?.label.toLowerCase() == classQuery
+              : a.anomalyClassDisplay.toLowerCase() == classQuery);
       final matchEra =
           selectedEra == null ||
           a.historicalOrigin.toLowerCase() == selectedEra.toLowerCase();
