@@ -348,23 +348,25 @@ class CodexSectionCard extends StatelessWidget {
             backdrop.cardGlowColor == null &&
             backdrop.cardOpacity < 0.08 &&
             backdrop.cardBorderOpacity < 0.08);
-    return Container(
-      padding: padding,
-      decoration: BoxDecoration(
-        color: p.surface.withValues(alpha: surfaceAlpha),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: effectiveBorder),
-        boxShadow: hideGlow
-            ? null
-            : [
-                BoxShadow(
-                  color: effectiveGlow.withValues(alpha: isDark ? 0.12 : 0.07),
-                  blurRadius: 16,
-                  spreadRadius: 0.5,
-                ),
-              ],
+    return RepaintBoundary(
+      child: Container(
+        padding: padding,
+        decoration: BoxDecoration(
+          color: p.surface.withValues(alpha: surfaceAlpha),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: effectiveBorder),
+          boxShadow: hideGlow
+              ? null
+              : [
+                  BoxShadow(
+                    color: effectiveGlow.withValues(alpha: isDark ? 0.12 : 0.07),
+                    blurRadius: 16,
+                    spreadRadius: 0.5,
+                  ),
+                ],
+        ),
+        child: child,
       ),
-      child: child,
     );
   }
 }

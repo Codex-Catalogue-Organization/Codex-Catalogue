@@ -12,6 +12,7 @@ import '../../core/theme/codex_tokens.dart';
 import '../../models/app_user.dart';
 import '../../models/artifact.dart';
 import '../../providers/codex_providers.dart';
+import '../../services/auth_service.dart';
 import '../../widgets/codex_ambient_shell.dart';
 import '../../widgets/codex_components.dart';
 import '../../widgets/codex_memorandums_list.dart';
@@ -79,11 +80,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
     _completionTracker.start();
   }
 
-  Future<void> _awardReadCompletion() async {
+  Future<bool> _awardReadCompletion() async {
     final ready = ref.read(firebaseReadyProvider);
     final user = ref.read(currentUserProvider).valueOrNull;
-    if (!ready || user == null || widget.previewPendingRevision) return;
-    if (widget.artifact.status != ArtifactStatus.approved) return;
+    if (!ready || user == null || widget.previewPendingRevision) return false;
+    if (widget.artifact.status != ArtifactStatus.approved) return true;
     try {
       final awarded = await ref
           .read(firestoreServiceProvider)
@@ -95,7 +96,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
       if (awarded > 0 && mounted) {
         showCodexToast(context, '✦ +$awarded Truth Points · Completed reading');
       }
-    } catch (_) {}
+      return true;
+    } catch (e) {
+      debugPrint('TP completion claim failed: $e');
+      return false;
+    }
   }
 
   @override
@@ -220,17 +225,30 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen> {
                               const SizedBox(height: 14),
                               _DossierHeaderCard(artifact: art),
                               for (final section in art.sectionOrder)
-                                _OrderedSectionBlock(
-                                  section: section,
-                                  artifact: art,
-                                  fontSize: fontSize,
-                                  localImagePath: vaultEntry?.localImagePath,
+                                RepaintBoundary(
+                                  child: _OrderedSectionBlock(
+                                    section: section,
+                                    artifact: art,
+                                    fontSize: fontSize,
+                                    localImagePath: vaultEntry?.localImagePath,
+                                    onLinkTap: (link) =>
+                                        navigateToCodexLog(context, ref, link),
+                                  ),
+                                ),
+                              RepaintBoundary(
+                                child: CodexMemorandumsList(
+                                  memorandums: art.memorandums,
+                                  accentColor: art.anomalyClassColor,
+                                  hidden: art.memorandumsHidden,
+                                  sectionTitles: art.sectionTitles,
+                                  baseFontSize:
+                                      CodexTypography.body(
+                                        p.textPrimary,
+                                      ).fontSize ??
+                                      15.0,
                                   onLinkTap: (link) =>
                                       navigateToCodexLog(context, ref, link),
                                 ),
-                              CodexMemorandumsList(
-                                memorandums: art.memorandums,
-                                accentColor: art.anomalyClass.color,
                               ),
                               if (art.status == ArtifactStatus.approved &&
                                   !widget.previewPendingRevision) ...[
@@ -325,7 +343,7 @@ class _DossierHeaderCard extends StatelessWidget {
     final p = context.codex;
     return CodexSectionCard(
       padding: const EdgeInsets.all(15),
-      glowColor: artifact.anomalyClass.color,
+      glowColor: artifact.anomalyClassColor,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -336,16 +354,24 @@ class _DossierHeaderCard extends StatelessWidget {
                 artifact.bracketedCode,
                 style: CodexTypography.dossierTitle(p.textPrimary),
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: artifact.anomalyClass.color.withValues(alpha: 0.18),
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: artifact.anomalyClass.color),
-                ),
-                child: Text(
-                  artifact.anomalyClass.label,
-                  style: CodexTypography.badge(artifact.anomalyClass.color),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: artifact.anomalyClassColor.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: artifact.anomalyClassColor),
+                  ),
+                  child: Text(
+                    artifact.anomalyClassDisplay,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: CodexTypography.badge(artifact.anomalyClassColor),
+                  ),
                 ),
               ),
             ],
@@ -384,7 +410,11 @@ class _OrderedSectionBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (artifact.isSectionHidden(section)) {
+      return const SizedBox.shrink();
+    }
     final p = context.codex;
+    final bodyFontSize = CodexTypography.body(p.textPrimary).fontSize ?? 15.0;
     return switch (section) {
       ArtifactSection.description =>
         artifact.description.trim().isEmpty
@@ -393,18 +423,19 @@ class _OrderedSectionBlock extends StatelessWidget {
                 padding: const EdgeInsets.only(top: 14),
                 child: CodexSectionCard(
                   padding: const EdgeInsets.all(14),
-                  glowColor: artifact.anomalyClass.color,
+                  glowColor: artifact.anomalyClassColor,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'LOG DESCRIPTION',
+                        artifact.readerTitleFor(ArtifactSection.description),
                         style: CodexTypography.artifactId(p.accent),
                       ),
                       const SizedBox(height: 6),
-                      Text(
-                        artifact.description.trim(),
-                        style: CodexTypography.body(p.textPrimary),
+                      CodexRichText(
+                        content: artifact.description.trim(),
+                        baseFontSize: bodyFontSize,
+                        onLinkTap: onLinkTap,
                       ),
                     ],
                   ),
@@ -412,9 +443,24 @@ class _OrderedSectionBlock extends StatelessWidget {
               ),
       ArtifactSection.illustration => Padding(
         padding: const EdgeInsets.only(top: 14),
-        child: _RelicVisualFrame(
-          artifact: artifact,
-          localImagePath: localImagePath,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (artifact
+                .readerTitleFor(ArtifactSection.illustration)
+                .isNotEmpty) ...[
+              Text(
+                artifact.readerTitleFor(ArtifactSection.illustration),
+                style: CodexTypography.artifactId(p.accent),
+              ),
+              const SizedBox(height: 8),
+            ],
+            _RelicVisualFrame(
+              artifact: artifact,
+              localImagePath: localImagePath,
+              onLinkTap: onLinkTap,
+            ),
+          ],
         ),
       ),
       ArtifactSection.recovery =>
@@ -424,18 +470,19 @@ class _OrderedSectionBlock extends StatelessWidget {
                 padding: const EdgeInsets.only(top: 14),
                 child: CodexSectionCard(
                   padding: const EdgeInsets.all(14),
-                  glowColor: artifact.anomalyClass.color,
+                  glowColor: artifact.anomalyClassColor,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'ADVENTURER RECOVERY LOG',
+                        artifact.readerTitleFor(ArtifactSection.recovery),
                         style: CodexTypography.artifactId(p.accent),
                       ),
                       const SizedBox(height: 6),
-                      Text(
-                        artifact.adventurerRecoveryNote.trim(),
-                        style: CodexTypography.body(p.textPrimary),
+                      CodexRichText(
+                        content: artifact.adventurerRecoveryNote.trim(),
+                        baseFontSize: bodyFontSize,
+                        onLinkTap: onLinkTap,
                       ),
                     ],
                   ),
@@ -480,11 +527,16 @@ class _DossierRow extends StatelessWidget {
   }
 }
 
-class _RelicVisualFrame extends StatelessWidget {
-  const _RelicVisualFrame({required this.artifact, this.localImagePath});
+class _RelicVisualFrame extends ConsumerWidget {
+  const _RelicVisualFrame({
+    required this.artifact,
+    this.localImagePath,
+    this.onLinkTap,
+  });
 
   final Artifact artifact;
   final String? localImagePath;
+  final ValueChanged<CodexLogLink>? onLinkTap;
 
   void _inspectImage(BuildContext context, Widget image) {
     final p = context.codex;
@@ -519,21 +571,76 @@ class _RelicVisualFrame extends StatelessWidget {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _wrapImagePresentation(
+    BuildContext context,
+    WidgetRef ref, {
+    required Widget content,
+    required Widget inspectContent,
+  }) {
     final p = context.codex;
+    final frameStyle = CodexIllustrationFrame.resolveFrameStyle(
+      p,
+      artifact.illustrationFrame,
+      artifact.anomalyClassColor,
+    );
+    final isClassified =
+        artifact.illustrationFrame == ArtifactImageFrameStyle.classified;
+    final viewerLevel =
+        ref.watch(currentUserProvider).valueOrNull?.hierarchyLevel ?? 0;
+
+    final framed = CodexIllustrationFrame(
+      maxHeight: artifact.illustrationSize.maxHeight,
+      borderColor: frameStyle.borderColor,
+      showBorder: frameStyle.showBorder,
+      fitCover: artifact.illustrationFit == ArtifactImageFit.cover,
+      onTap: isClassified ? null : () => _inspectImage(context, inspectContent),
+      child: content,
+    );
+
+    final visual = isClassified
+        ? CodexClassifiedImageVeil(
+            viewerLevel: viewerLevel,
+            onRevealedInspect: () => _inspectImage(context, inspectContent),
+            child: framed,
+          )
+        : framed;
+
+    final caption = artifact.customIllustrationCaption;
+    if (caption == null) return visual;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        visual,
+        const SizedBox(height: 8),
+        CodexRichText(
+          content: caption,
+          baseFontSize:
+              (CodexTypography.metadata(p.textMuted).fontSize ?? 13.0) + 1.0,
+          onLinkTap: onLinkTap,
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final p = context.codex;
+    final boxFit = artifact.illustrationFit == ArtifactImageFit.cover
+        ? BoxFit.cover
+        : BoxFit.contain;
+
     if (localImagePath != null && File(localImagePath!).existsSync()) {
       final file = File(localImagePath!);
-      return CodexIllustrationFrame(
-        maxHeight: 340,
-        onTap: () => _inspectImage(
-          context,
-          Image.file(file, fit: BoxFit.contain),
-        ),
-        child: Image.file(
+      return _wrapImagePresentation(
+        context,
+        ref,
+        inspectContent: Image.file(file, fit: BoxFit.contain),
+        content: Image.file(
           file,
-          fit: BoxFit.contain,
-          errorBuilder: (_, _, _) => const CorruptedVisionFallback(),
+          fit: boxFit,
+          errorBuilder: (_, _, _) => CorruptedVisionFallback(
+            caption: artifact.customRedactedCaption,
+          ),
         ),
       );
     }
@@ -544,41 +651,45 @@ class _RelicVisualFrame extends StatelessWidget {
       if (staged != null && staged.isNotEmpty) {
         try {
           final bytes = base64Decode(staged);
-          return CodexIllustrationFrame(
-            maxHeight: 340,
-            onTap: () => _inspectImage(
-              context,
-              Image.memory(bytes, fit: BoxFit.contain),
-            ),
-            child: Image.memory(
+          return _wrapImagePresentation(
+            context,
+            ref,
+            inspectContent: Image.memory(bytes, fit: BoxFit.contain),
+            content: Image.memory(
               bytes,
-              fit: BoxFit.contain,
-              errorBuilder: (_, _, _) => const CorruptedVisionFallback(),
+              fit: boxFit,
+              errorBuilder: (_, _, _) => CorruptedVisionFallback(
+                caption: artifact.customRedactedCaption,
+              ),
             ),
           );
         } catch (_) {
-          return const CorruptedVisionFallback();
+          return CorruptedVisionFallback(
+            caption: artifact.customRedactedCaption,
+          );
         }
       }
-      return const CorruptedVisionFallback();
+      return CorruptedVisionFallback(
+        caption: artifact.customRedactedCaption,
+      );
     }
 
-    return CodexIllustrationFrame(
-      maxHeight: 340,
-      onTap: () => _inspectImage(
-        context,
-        CachedNetworkImage(imageUrl: url, fit: BoxFit.contain),
-      ),
-      child: CachedNetworkImage(
+    return _wrapImagePresentation(
+      context,
+      ref,
+      inspectContent: CachedNetworkImage(imageUrl: url, fit: BoxFit.contain),
+      content: CachedNetworkImage(
         imageUrl: url,
-        fit: BoxFit.contain,
+        fit: boxFit,
         placeholder: (_, _) => Container(
           height: 180,
           color: p.surface,
           alignment: Alignment.center,
           child: CircularProgressIndicator(color: p.accent),
         ),
-        errorWidget: (_, _, _) => const CorruptedVisionFallback(),
+        errorWidget: (_, _, _) => CorruptedVisionFallback(
+          caption: artifact.customRedactedCaption,
+        ),
       ),
     );
   }
@@ -602,15 +713,21 @@ class _VoteBar extends ConsumerWidget {
     int voteValue,
   ) async {
     if (userId == null || !ready) return;
-    final awarded = await ref
-        .read(firestoreServiceProvider)
-        .castVote(
-          artifactId: artifact.id,
-          userId: userId!,
-          voteValue: voteValue,
-        );
-    if (awarded > 0 && context.mounted) {
-      showCodexToast(context, '✦ +$awarded Truth Points · Vote recorded');
+    try {
+      final awarded = await ref
+          .read(firestoreServiceProvider)
+          .castVote(
+            artifactId: artifact.id,
+            userId: userId!,
+            voteValue: voteValue,
+          );
+      if (awarded > 0 && context.mounted) {
+        showCodexToast(context, '✦ +$awarded Truth Points · Vote recorded');
+      }
+    } catch (e) {
+      if (context.mounted) {
+        showCodexToast(context, AuthService.formatAuthError(e));
+      }
     }
   }
 
