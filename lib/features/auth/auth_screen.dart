@@ -74,7 +74,17 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
       setState(() => _error = 'Enter a valid email address.');
       return;
     }
-    if (pass.length < 6) {
+    if (isSignUp &&
+        (pass.length < 8 ||
+            !RegExp(r'[A-Za-z]').hasMatch(pass) ||
+            !RegExp(r'\d').hasMatch(pass))) {
+      setState(
+        () => _error =
+            'Password must be at least 8 characters and include a letter and a number.',
+      );
+      return;
+    }
+    if (!isSignUp && pass.length < 6) {
       setState(() => _error = 'Password must be at least 6 characters.');
       return;
     }

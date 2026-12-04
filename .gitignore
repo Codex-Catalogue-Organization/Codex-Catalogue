@@ -48,3 +48,6 @@ app.*.map.json
 .widget_preview/
 
 /lib/firebase_options.dart
+*.jks
+*.keystore
+/android/key.properties

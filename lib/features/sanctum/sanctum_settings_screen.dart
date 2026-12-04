@@ -220,7 +220,7 @@ class _SanctumSettingsScreenState extends ConsumerState<SanctumSettingsScreen> {
     final themeMode = ref.watch(globalThemeModeProvider);
     final readerFontSize = ref.watch(readerFontSizeProvider);
 
-    if (user != null && user.role.isCouncil) {
+    if (user != null && user.role.isAdmin) {
       _loadGithubConfig();
     }
 
@@ -402,7 +402,7 @@ class _SanctumSettingsScreenState extends ConsumerState<SanctumSettingsScreen> {
                         ),
                       ),
                     ],
-                    if (user != null && user.role.isCouncil) ...[
+                    if (user != null && user.role.isAdmin) ...[
                       const SizedBox(height: 14),
                       CodexSectionCard(
                         padding: const EdgeInsets.all(15),
@@ -415,9 +415,7 @@ class _SanctumSettingsScreenState extends ConsumerState<SanctumSettingsScreen> {
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              user.role.isAdmin
-                                  ? 'Shared globally across all Council admins & moderators via Firestore (admin_secrets/github).'
-                                  : 'Shared global relic repository managed by Admins.',
+                              'Shared exclusively with Admins & Super Admin via Firestore (admin_secrets/github).',
                               style: CodexTypography.metadata(p.textMuted),
                             ),
                             const SizedBox(height: 10),
