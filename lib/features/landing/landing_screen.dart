@@ -11,6 +11,7 @@ import '../../core/theme/codex_tokens.dart';
 import '../../models/lore_config.dart';
 import '../../models/lore_entry.dart';
 import '../../providers/codex_providers.dart';
+import '../../widgets/codex_components.dart';
 import '../../widgets/floating_runes_overlay.dart';
 import '../archive/codex_link_navigator.dart';
 import 'arcane_backdrop.dart';
@@ -58,8 +59,12 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _atmosphere.disableAnimations =
-        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final disabled = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    _atmosphere.disableAnimations = disabled;
+    if (disabled && _atmosphere.controller.isAnimating) {
+      _atmosphere.controller.stop();
+      _atmosphere.controller.value = 0;
+    }
   }
 
   void _onScroll() {
@@ -205,6 +210,9 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
   @override
   Widget build(BuildContext context) {
     final p = context.codex;
+    final safeMode = ref.watch(photosensitiveSafeModeProvider);
+    final perfMode = ref.watch(performanceModeProvider);
+    final lightweight = safeMode || perfMode;
     final loreConfig =
         ref.watch(loreConfigProvider).valueOrNull ?? const LoreConfig();
     final featuredSlides = _resolveFeaturedSlides(loreConfig);
@@ -219,13 +227,15 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
               scrollOffset: _scrollOffset,
             ),
           ),
-          Positioned.fill(
-            child: EtherealMistOverlay(
-              animation: _atmosphere.controller,
-              seedListenable: _atmosphere.seed,
+          if (!lightweight)
+            Positioned.fill(
+              child: EtherealMistOverlay(
+                animation: _atmosphere.controller,
+                seedListenable: _atmosphere.seed,
+              ),
             ),
-          ),
           FloatingRunesOverlay(
+            enabled: !lightweight,
             child: SafeArea(
             child: LayoutBuilder(
               builder: (context, constraints) {
@@ -327,11 +337,41 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
             ),
             ),
           ),
-          Positioned.fill(
-            child: EtherealMistOverlay(
-              animation: _atmosphere.controller,
-              seedListenable: _atmosphere.seed,
-              foreground: true,
+          if (!lightweight)
+            Positioned.fill(
+              child: EtherealMistOverlay(
+                animation: _atmosphere.controller,
+                seedListenable: _atmosphere.seed,
+                foreground: true,
+              ),
+            ),
+          SafeArea(
+            child: Align(
+              alignment: Alignment.topRight,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.end,
+                  children: [
+                    CodexIconPillButton(
+                      label: perfMode ? 'Perf Mode: ON' : 'Perf Mode: OFF',
+                      active: perfMode,
+                      onTap: () => CodexAccessibilityPrefs.setPerformanceMode(
+                        ref,
+                        !perfMode,
+                      ),
+                    ),
+                    CodexIconPillButton(
+                      label: safeMode ? 'Safe Motion: ON' : 'Safe Motion: OFF',
+                      active: safeMode,
+                      onTap: () =>
+                          CodexAccessibilityPrefs.setSafeMode(ref, !safeMode),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         ],
@@ -503,6 +543,10 @@ class _ArcaneLavaTitleState extends State<_ArcaneLavaTitle>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _disableAnimations = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (_disableAnimations) {
+      _controller.stop();
+      _blobsNotifier.value = const [];
+    }
   }
 
   void _triggerLavaGlow() {

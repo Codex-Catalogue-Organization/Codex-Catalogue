@@ -219,6 +219,8 @@ class _SanctumSettingsScreenState extends ConsumerState<SanctumSettingsScreen> {
     final user = userAsync.hasError ? null : userAsync.valueOrNull;
     final themeMode = ref.watch(globalThemeModeProvider);
     final readerFontSize = ref.watch(readerFontSizeProvider);
+    final safeMode = ref.watch(photosensitiveSafeModeProvider);
+    final perfMode = ref.watch(performanceModeProvider);
 
     if (user != null && user.role.isAdmin) {
       _loadGithubConfig();
@@ -339,6 +341,73 @@ class _SanctumSettingsScreenState extends ConsumerState<SanctumSettingsScreen> {
                                       .state = opt.size,
                                 ),
                             ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    CodexSectionCard(
+                      padding: const EdgeInsets.all(15),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Photosensitive Safe Mode',
+                                  style: CodexTypography.button(p.textPrimary),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Disables flickering, glitching, pulsing text, glowing transitions, and animated scenes.',
+                                  style: CodexTypography.metadata(p.textMuted),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Switch.adaptive(
+                            value: safeMode,
+                            activeThumbColor: p.accent,
+                            activeTrackColor: p.accent.withValues(alpha: 0.4),
+                            onChanged: (next) =>
+                                CodexAccessibilityPrefs.setSafeMode(ref, next),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    CodexSectionCard(
+                      padding: const EdgeInsets.all(15),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Performance Mode',
+                                  style: CodexTypography.button(p.textPrimary),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Reduces lag on slower phones and laptops by disabling mist, floating particles, and heavy background animations.',
+                                  style: CodexTypography.metadata(p.textMuted),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Switch.adaptive(
+                            value: perfMode,
+                            activeThumbColor: p.accent,
+                            activeTrackColor: p.accent.withValues(alpha: 0.4),
+                            onChanged: (next) =>
+                                CodexAccessibilityPrefs.setPerformanceMode(
+                                  ref,
+                                  next,
+                                ),
                           ),
                         ],
                       ),

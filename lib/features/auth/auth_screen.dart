@@ -170,6 +170,9 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
     final p = context.codex;
     final violet = AnomalyClass.cursed.color;
     final isDark = p.mode == CodexThemeMode.dark;
+    final lightweight =
+        ref.watch(photosensitiveSafeModeProvider) ||
+        ref.watch(performanceModeProvider);
 
     return Scaffold(
       backgroundColor: p.background,
@@ -179,13 +182,15 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
           Positioned.fill(
             child: ArcaneBackdrop(animation: _atmosphere.controller),
           ),
-          Positioned.fill(
-            child: EtherealMistOverlay(
-              animation: _atmosphere.controller,
-              seedListenable: _atmosphere.seed,
+          if (!lightweight)
+            Positioned.fill(
+              child: EtherealMistOverlay(
+                animation: _atmosphere.controller,
+                seedListenable: _atmosphere.seed,
+              ),
             ),
-          ),
           FloatingRunesOverlay(
+            enabled: !lightweight,
             child: SafeArea(
               child: LayoutBuilder(
                 builder: (context, constraints) => SingleChildScrollView(
@@ -419,13 +424,14 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
               ),
             ),
           ),
-          Positioned.fill(
-            child: EtherealMistOverlay(
-              animation: _atmosphere.controller,
-              seedListenable: _atmosphere.seed,
-              foreground: true,
+          if (!lightweight)
+            Positioned.fill(
+              child: EtherealMistOverlay(
+                animation: _atmosphere.controller,
+                seedListenable: _atmosphere.seed,
+                foreground: true,
+              ),
             ),
-          ),
         ],
       ),
     );

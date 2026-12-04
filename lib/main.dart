@@ -44,10 +44,20 @@ class CodexCatalogueApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final mode = ref.watch(globalThemeModeProvider);
+    final safeMode = ref.watch(photosensitiveSafeModeProvider);
+    final perfMode = ref.watch(performanceModeProvider);
+    final reduceAnim = safeMode || perfMode;
     return MaterialApp(
       title: 'Codex Catalogue',
       debugShowCheckedModeBanner: false,
       theme: CodexTheme.build(mode),
+      builder: (context, child) {
+        final mq = MediaQuery.of(context);
+        return MediaQuery(
+          data: reduceAnim ? mq.copyWith(disableAnimations: true) : mq,
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
       home: const CodexRootGate(),
     );
   }
@@ -174,6 +184,26 @@ class _CodexRootGateState extends ConsumerState<CodexRootGate>
       );
     }
 
+    final warningAcknowledged = ref.watch(
+      photosensitiveWarningAcknowledgedProvider,
+    );
+    if (!warningAcknowledged) {
+      final perfMode = ref.watch(performanceModeProvider);
+      return _PhotosensitiveWarningGate(
+        performanceMode: perfMode,
+        onTogglePerformance: (next) =>
+            CodexAccessibilityPrefs.setPerformanceMode(ref, next),
+        onEnableSafeMode: () => CodexAccessibilityPrefs.acknowledgeWarning(
+          ref,
+          enableSafeMode: true,
+        ),
+        onContinueStandard: () => CodexAccessibilityPrefs.acknowledgeWarning(
+          ref,
+          enableSafeMode: false,
+        ),
+      );
+    }
+
     final userAsync = ref.watch(currentUserProvider);
     final user = userAsync.hasError ? null : userAsync.valueOrNull;
 
@@ -239,6 +269,136 @@ class _CodexRootGateState extends ConsumerState<CodexRootGate>
                 ),
         );
       },
+    );
+  }
+}
+
+class _PhotosensitiveWarningGate extends StatelessWidget {
+  const _PhotosensitiveWarningGate({
+    required this.performanceMode,
+    required this.onTogglePerformance,
+    required this.onEnableSafeMode,
+    required this.onContinueStandard,
+  });
+
+  final bool performanceMode;
+  final ValueChanged<bool> onTogglePerformance;
+  final VoidCallback onEnableSafeMode;
+  final VoidCallback onContinueStandard;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.codex;
+    return Scaffold(
+      backgroundColor: p.background,
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: CodexSectionCard(
+                padding: const EdgeInsets.all(22),
+                borderColor: p.accent.withValues(alpha: 0.7),
+                showGlow: false,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.visibility_outlined,
+                          size: 22,
+                          color: p.accent,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'PHOTOSENSITIVE & MOTION NOTICE',
+                            style: CodexTypography.badge(p.accent).copyWith(
+                              letterSpacing: 1.1,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Visual Effects Warning',
+                      style: CodexTypography.screenTitle(p.textPrimary),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      'Codex Catalogue includes flickering, glitching, pulsing text effects, glowing transitions, and atmospheric scenes that may cause discomfort or trigger seizures for people with photosensitive epilepsy.',
+                      style: CodexTypography.body(p.textPrimary).copyWith(
+                        height: 1.5,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      'Enabling Safe Motion Mode turns off flashing, glitching, and transition animations across the entire archive. You can change this anytime in Sanctum Settings or on the cover screen.',
+                      style: CodexTypography.metadata(p.textMuted).copyWith(
+                        height: 1.45,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: p.pillSurface.withValues(alpha: 0.65),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: p.border),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Performance Mode (Reduce Lag)',
+                                  style: CodexTypography.chip(p.textPrimary),
+                                ),
+                                Text(
+                                  'Tones down mist, particles & heavy animations for slower phones or laptops.',
+                                  style: CodexTypography.metadata(p.textMuted),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Switch.adaptive(
+                            value: performanceMode,
+                            activeThumbColor: p.accent,
+                            activeTrackColor: p.accent.withValues(alpha: 0.4),
+                            onChanged: onTogglePerformance,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    CodexButton(
+                      label: 'Enable Safe Motion & Continue',
+                      onTap: onEnableSafeMode,
+                    ),
+                    const SizedBox(height: 10),
+                    CodexButton(
+                      label: 'Continue with Standard Effects',
+                      filled: false,
+                      mutedOutline: true,
+                      onTap: onContinueStandard,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

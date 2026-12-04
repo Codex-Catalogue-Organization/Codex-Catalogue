@@ -59,7 +59,6 @@ class AboutRoleDetailScreen extends ConsumerStatefulWidget {
 class _AboutRoleDetailScreenState extends ConsumerState<AboutRoleDetailScreen>
     with SingleTickerProviderStateMixin {
   late final AnimationController _auraCtrl;
-  bool _animStarted = false;
   bool _sealing = false;
 
   @override
@@ -74,14 +73,13 @@ class _AboutRoleDetailScreenState extends ConsumerState<AboutRoleDetailScreen>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_animStarted) return;
-    _animStarted = true;
     final disableAnim =
         (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ||
         _isWidgetTestBinding;
     if (disableAnim) {
-      _auraCtrl.value = 0.65;
-    } else {
+      if (_auraCtrl.isAnimating) _auraCtrl.stop();
+      _auraCtrl.value = 0.55;
+    } else if (!_auraCtrl.isAnimating) {
       _auraCtrl.repeat(reverse: true);
     }
   }

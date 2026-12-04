@@ -89,6 +89,77 @@ final readerThemeOverrideProvider = StateProvider<CodexThemeMode?>(
 );
 final readerBackdropEnabledProvider = StateProvider<bool>((ref) => true);
 final readerFontSizeProvider = StateProvider<double>((ref) => 17.0);
+final photosensitiveSafeModeProvider = StateProvider<bool>((ref) => false);
+final performanceModeProvider = StateProvider<bool>((ref) => false);
+final photosensitiveWarningAcknowledgedProvider = StateProvider<bool>(
+  (ref) => _CatalogueCache._isTestBinding,
+);
+
+/// Persists photosensitive epilepsy Safe Mode, Performance Mode, & notice acknowledgment.
+abstract final class CodexAccessibilityPrefs {
+  static const _kSafeModeKey = 'codex_photosensitive_safe_mode_v1';
+  static const _kPerformanceModeKey = 'codex_performance_mode_v1';
+  static const _kWarningAckKey = 'codex_photosensitive_warning_ack_v1';
+
+  static Future<void> load(WidgetRef ref) async {
+    if (_CatalogueCache._isTestBinding) return;
+    try {
+      final prefs = await SharedPreferences.getInstance().timeout(
+        const Duration(milliseconds: 350),
+      );
+      final safeMode = prefs.getBool(_kSafeModeKey) ?? false;
+      final perfMode = prefs.getBool(_kPerformanceModeKey) ?? false;
+      final ack = prefs.getBool(_kWarningAckKey) ?? false;
+      ref.read(photosensitiveSafeModeProvider.notifier).state = safeMode;
+      ref.read(performanceModeProvider.notifier).state = perfMode;
+      ref.read(photosensitiveWarningAcknowledgedProvider.notifier).state = ack;
+      if (safeMode || perfMode) {
+        ref.read(readerBackdropEnabledProvider.notifier).state = false;
+      }
+    } catch (_) {}
+  }
+
+  static Future<void> setSafeMode(WidgetRef ref, bool enabled) async {
+    ref.read(photosensitiveSafeModeProvider.notifier).state = enabled;
+    final perfMode = ref.read(performanceModeProvider);
+    ref.read(readerBackdropEnabledProvider.notifier).state =
+        !(enabled || perfMode);
+    if (_CatalogueCache._isTestBinding) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_kSafeModeKey, enabled);
+    } catch (_) {}
+  }
+
+  static Future<void> setPerformanceMode(WidgetRef ref, bool enabled) async {
+    ref.read(performanceModeProvider.notifier).state = enabled;
+    final safeMode = ref.read(photosensitiveSafeModeProvider);
+    ref.read(readerBackdropEnabledProvider.notifier).state =
+        !(enabled || safeMode);
+    if (_CatalogueCache._isTestBinding) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_kPerformanceModeKey, enabled);
+    } catch (_) {}
+  }
+
+  static Future<void> acknowledgeWarning(
+    WidgetRef ref, {
+    required bool enableSafeMode,
+    bool? enablePerformanceMode,
+  }) async {
+    if (enablePerformanceMode != null) {
+      await setPerformanceMode(ref, enablePerformanceMode);
+    }
+    await setSafeMode(ref, enableSafeMode);
+    ref.read(photosensitiveWarningAcknowledgedProvider.notifier).state = true;
+    if (_CatalogueCache._isTestBinding) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_kWarningAckKey, true);
+    } catch (_) {}
+  }
+}
 
 final selectedAnomalyClassProvider = StateProvider<String?>((ref) => null);
 final selectedEraProvider = StateProvider<String?>((ref) => null);
