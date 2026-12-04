@@ -10,7 +10,6 @@ import '../../services/auth_service.dart';
 import '../../widgets/codex_components.dart';
 import '../../widgets/codex_reading_portal.dart';
 import '../reader/reader_screen.dart';
-import 'data/lore_seed_data.dart';
 import 'lore_entry_detail_screen.dart';
 
 Future<void> navigateToCodexLog(
@@ -62,9 +61,17 @@ Future<void> navigateToCodexLog(
     return;
   }
 
-  final cachedLore =
-      ref.read(loreDivisionEntriesProvider(link.division)).valueOrNull ??
-      seedEntriesForDivision(link.division);
+  var cachedLore =
+      ref.read(loreDivisionEntriesProvider(link.division)).valueOrNull;
+  if (cachedLore == null) {
+    try {
+      cachedLore = await ref
+          .read(loreDivisionEntriesProvider(link.division).future)
+          .timeout(const Duration(seconds: 2));
+    } catch (_) {
+      cachedLore = const <LoreEntry>[];
+    }
+  }
   LoreEntry? loreTarget = cachedLore.cast<LoreEntry?>().firstWhere(
     (e) => e?.id == link.entryId,
     orElse: () => null,

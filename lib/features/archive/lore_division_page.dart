@@ -268,7 +268,9 @@ class _LoreDivisionPageState extends ConsumerState<LoreDivisionPage>
                                   child: CodexSectionCard(
                                     padding: const EdgeInsets.all(22),
                                     child: Text(
-                                      'No ${div.pluralNoun.toLowerCase()} match the current filters.',
+                                      value.isEmpty
+                                          ? 'No ${div.pluralNoun.toLowerCase()} have been archived yet.'
+                                          : 'No ${div.pluralNoun.toLowerCase()} match the current filters.',
                                       textAlign: TextAlign.center,
                                       style: CodexTypography.body(p.textMuted),
                                     ),
