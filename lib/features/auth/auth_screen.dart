@@ -4,6 +4,7 @@ import '../../core/theme/codex_theme.dart';
 import '../../core/theme/codex_tokens.dart';
 import '../../providers/codex_providers.dart';
 import '../../services/auth_service.dart';
+import '../../widgets/codex_ambient_shell.dart';
 import '../../widgets/codex_components.dart';
 import '../../widgets/floating_runes_overlay.dart';
 import '../landing/arcane_backdrop.dart';
@@ -45,8 +46,12 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _atmosphere.disableAnimations =
-        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final disabled = CodexRenderModeScope.isPerformanceMode(context);
+    _atmosphere.disableAnimations = disabled;
+    if (disabled && _atmosphere.controller.isAnimating) {
+      _atmosphere.controller.stop();
+      _atmosphere.controller.value = 0;
+    }
   }
 
   @override
@@ -170,9 +175,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
     final p = context.codex;
     final violet = AnomalyClass.cursed.color;
     final isDark = p.mode == CodexThemeMode.dark;
-    final lightweight =
-        ref.watch(photosensitiveSafeModeProvider) ||
-        ref.watch(performanceModeProvider);
+    final perfDisabled = CodexRenderModeScope.isPerformanceMode(context);
 
     return Scaffold(
       backgroundColor: p.background,
@@ -182,7 +185,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
           Positioned.fill(
             child: ArcaneBackdrop(animation: _atmosphere.controller),
           ),
-          if (!lightweight)
+          if (!perfDisabled)
             Positioned.fill(
               child: EtherealMistOverlay(
                 animation: _atmosphere.controller,
@@ -190,7 +193,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
               ),
             ),
           FloatingRunesOverlay(
-            enabled: !lightweight,
+            enabled: !perfDisabled,
             child: SafeArea(
               child: LayoutBuilder(
                 builder: (context, constraints) => SingleChildScrollView(
@@ -424,7 +427,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
               ),
             ),
           ),
-          if (!lightweight)
+          if (!perfDisabled)
             Positioned.fill(
               child: EtherealMistOverlay(
                 animation: _atmosphere.controller,

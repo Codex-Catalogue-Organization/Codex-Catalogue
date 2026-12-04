@@ -2,6 +2,7 @@ import 'dart:ui';
 import 'package:material_ui/material_ui.dart';
 import '../core/theme/codex_theme.dart';
 import '../core/theme/codex_tokens.dart';
+import 'codex_ambient_shell.dart';
 import '../models/artifact.dart';
 import 'codex_page_transition.dart';
 
@@ -769,10 +770,14 @@ Future<void> showTruthGateDialog(
           children: [
             GestureDetector(
               onTap: () => Navigator.of(ctx).pop(),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 3, sigmaY: 3),
-                child: Container(color: p.background.withValues(alpha: 0.84)),
-              ),
+              child: CodexRenderModeScope.isPerformanceMode(ctx)
+                  ? Container(color: p.background.withValues(alpha: 0.92))
+                  : BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 3, sigmaY: 3),
+                      child: Container(
+                        color: p.background.withValues(alpha: 0.84),
+                      ),
+                    ),
             ),
             Center(
               child: Padding(

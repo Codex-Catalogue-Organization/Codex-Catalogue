@@ -46,18 +46,15 @@ class CodexCatalogueApp extends ConsumerWidget {
     final mode = ref.watch(globalThemeModeProvider);
     final safeMode = ref.watch(photosensitiveSafeModeProvider);
     final perfMode = ref.watch(performanceModeProvider);
-    final reduceAnim = safeMode || perfMode;
     return MaterialApp(
       title: 'Codex Catalogue',
       debugShowCheckedModeBanner: false,
       theme: CodexTheme.build(mode),
-      builder: (context, child) {
-        final mq = MediaQuery.of(context);
-        return MediaQuery(
-          data: reduceAnim ? mq.copyWith(disableAnimations: true) : mq,
-          child: child ?? const SizedBox.shrink(),
-        );
-      },
+      builder: (context, child) => CodexRenderModeScope(
+        safeMode: safeMode,
+        performanceMode: perfMode,
+        child: child ?? const SizedBox.shrink(),
+      ),
       home: const CodexRootGate(),
     );
   }
@@ -337,7 +334,7 @@ class _PhotosensitiveWarningGate extends StatelessWidget {
                     ),
                     const SizedBox(height: 10),
                     Text(
-                      'Enabling Safe Motion Mode turns off flashing, glitching, and transition animations across the entire archive. You can change this anytime in Sanctum Settings or on the cover screen.',
+                      'Enabling Safe Motion Mode turns off flickering, glitching, pulsing text, and bright screen-flash transitions while keeping gentle backgrounds.',
                       style: CodexTypography.metadata(p.textMuted).copyWith(
                         height: 1.45,
                       ),
@@ -868,8 +865,7 @@ class _SlidingTabViewportState extends State<_SlidingTabViewport>
   void didUpdateWidget(covariant _SlidingTabViewport oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.activeIndex != _currentIndex) {
-      final disableAnimations =
-          MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+      final disableAnimations = CodexRenderModeScope.isPerformanceMode(context);
 
       if (disableAnimations) {
         _transitionToken++;

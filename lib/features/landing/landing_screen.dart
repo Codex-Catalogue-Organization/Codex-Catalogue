@@ -11,6 +11,7 @@ import '../../core/theme/codex_tokens.dart';
 import '../../models/lore_config.dart';
 import '../../models/lore_entry.dart';
 import '../../providers/codex_providers.dart';
+import '../../widgets/codex_ambient_shell.dart';
 import '../../widgets/codex_components.dart';
 import '../../widgets/floating_runes_overlay.dart';
 import '../archive/codex_link_navigator.dart';
@@ -59,7 +60,7 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final disabled = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final disabled = CodexRenderModeScope.isPerformanceMode(context);
     _atmosphere.disableAnimations = disabled;
     if (disabled && _atmosphere.controller.isAnimating) {
       _atmosphere.controller.stop();
@@ -212,7 +213,7 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
     final p = context.codex;
     final safeMode = ref.watch(photosensitiveSafeModeProvider);
     final perfMode = ref.watch(performanceModeProvider);
-    final lightweight = safeMode || perfMode;
+    final perfDisabled = CodexRenderModeScope.isPerformanceMode(context);
     final loreConfig =
         ref.watch(loreConfigProvider).valueOrNull ?? const LoreConfig();
     final featuredSlides = _resolveFeaturedSlides(loreConfig);
@@ -227,7 +228,7 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
               scrollOffset: _scrollOffset,
             ),
           ),
-          if (!lightweight)
+          if (!perfDisabled)
             Positioned.fill(
               child: EtherealMistOverlay(
                 animation: _atmosphere.controller,
@@ -235,7 +236,7 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
               ),
             ),
           FloatingRunesOverlay(
-            enabled: !lightweight,
+            enabled: !perfDisabled,
             child: SafeArea(
             child: LayoutBuilder(
               builder: (context, constraints) {
@@ -337,7 +338,7 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
             ),
             ),
           ),
-          if (!lightweight)
+          if (!perfDisabled)
             Positioned.fill(
               child: EtherealMistOverlay(
                 animation: _atmosphere.controller,
@@ -542,7 +543,7 @@ class _ArcaneLavaTitleState extends State<_ArcaneLavaTitle>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _disableAnimations = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    _disableAnimations = CodexRenderModeScope.isPerformanceMode(context);
     if (_disableAnimations) {
       _controller.stop();
       _blobsNotifier.value = const [];
@@ -1098,7 +1099,7 @@ class _FeaturedChaptersSliderState extends State<_FeaturedChaptersSlider> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _disableAnimations = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    _disableAnimations = CodexRenderModeScope.isPerformanceMode(context);
   }
 
   void _advanceAutoPlay() {

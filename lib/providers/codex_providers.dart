@@ -121,9 +121,6 @@ abstract final class CodexAccessibilityPrefs {
 
   static Future<void> setSafeMode(WidgetRef ref, bool enabled) async {
     ref.read(photosensitiveSafeModeProvider.notifier).state = enabled;
-    final perfMode = ref.read(performanceModeProvider);
-    ref.read(readerBackdropEnabledProvider.notifier).state =
-        !(enabled || perfMode);
     if (_CatalogueCache._isTestBinding) return;
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -133,9 +130,7 @@ abstract final class CodexAccessibilityPrefs {
 
   static Future<void> setPerformanceMode(WidgetRef ref, bool enabled) async {
     ref.read(performanceModeProvider.notifier).state = enabled;
-    final safeMode = ref.read(photosensitiveSafeModeProvider);
-    ref.read(readerBackdropEnabledProvider.notifier).state =
-        !(enabled || safeMode);
+    ref.read(readerBackdropEnabledProvider.notifier).state = !enabled;
     if (_CatalogueCache._isTestBinding) return;
     try {
       final prefs = await SharedPreferences.getInstance();

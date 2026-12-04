@@ -21,6 +21,7 @@ import 'package:codex_catalouge/features/archive/lore_entry_detail_screen.dart';
 import 'package:codex_catalouge/features/auth/auth_screen.dart';
 import 'package:codex_catalouge/features/auth/the_mark_ritual_overlay.dart';
 import 'package:codex_catalouge/features/landing/arcane_backdrop.dart';
+import 'package:codex_catalouge/features/landing/ethereal_mist_overlay.dart';
 import 'package:codex_catalouge/features/landing/codex_landing_copy.dart';
 import 'package:codex_catalouge/features/landing/landing_screen.dart';
 import 'package:codex_catalouge/features/reader/reader_screen.dart';
@@ -4469,7 +4470,10 @@ void main() {
       expect(find.text('Safe Motion: ON'), findsOneWidget);
       expect(find.text('Perf Mode: OFF'), findsOneWidget);
       final landingElement = tester.element(find.byType(LandingScreen));
-      expect(MediaQuery.maybeDisableAnimationsOf(landingElement), isTrue);
+      expect(CodexRenderModeScope.isSafeMode(landingElement), isTrue);
+      expect(CodexRenderModeScope.isPerformanceMode(landingElement), isFalse);
+      // Safe Mode alone keeps Landing mist/runes active while Performance Mode disables them
+      expect(find.byType(EtherealMistOverlay), findsNWidgets(2));
 
       // Enter Dashboard and verify Settings reflects Safe Mode ON & Performance Mode OFF
       await tester.ensureVisible(find.text('Browse the Grand Archive'));
@@ -4494,24 +4498,18 @@ void main() {
       await tester.tap(safeSwitch);
       await tester.pumpAndSettle();
       expect(tester.widget<Switch>(safeSwitch).value, isFalse);
-      expect(
-        MediaQuery.maybeDisableAnimationsOf(
-          tester.element(find.byType(SanctumSettingsScreen)),
-        ),
-        isFalse,
-      );
+      final settingsEl1 = tester.element(find.byType(SanctumSettingsScreen));
+      expect(CodexRenderModeScope.isSafeMode(settingsEl1), isFalse);
+      expect(CodexRenderModeScope.isPerformanceMode(settingsEl1), isFalse);
 
       await tester.ensureVisible(perfSwitch);
       await tester.pumpAndSettle();
       await tester.tap(perfSwitch);
       await tester.pumpAndSettle();
       expect(tester.widget<Switch>(perfSwitch).value, isTrue);
-      expect(
-        MediaQuery.maybeDisableAnimationsOf(
-          tester.element(find.byType(SanctumSettingsScreen)),
-        ),
-        isTrue,
-      );
+      final settingsEl2 = tester.element(find.byType(SanctumSettingsScreen));
+      expect(CodexRenderModeScope.isSafeMode(settingsEl2), isFalse);
+      expect(CodexRenderModeScope.isPerformanceMode(settingsEl2), isTrue);
     },
   );
 

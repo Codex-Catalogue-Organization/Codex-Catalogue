@@ -74,7 +74,8 @@ class _AboutRoleDetailScreenState extends ConsumerState<AboutRoleDetailScreen>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final disableAnim =
-        (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ||
+        CodexRenderModeScope.isSafeMode(context) ||
+        CodexRenderModeScope.isPerformanceMode(context) ||
         _isWidgetTestBinding;
     if (disableAnim) {
       if (_auraCtrl.isAnimating) _auraCtrl.stop();

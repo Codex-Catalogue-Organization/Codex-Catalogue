@@ -360,7 +360,7 @@ class _SanctumSettingsScreenState extends ConsumerState<SanctumSettingsScreen> {
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
-                                  'Disables flickering, glitching, pulsing text, glowing transitions, and animated scenes.',
+                                  'Stops flickering, glitching, pulsing text effects, and bright screen-flash transitions.',
                                   style: CodexTypography.metadata(p.textMuted),
                                 ),
                               ],
@@ -392,7 +392,7 @@ class _SanctumSettingsScreenState extends ConsumerState<SanctumSettingsScreen> {
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
-                                  'Reduces lag on slower phones and laptops by disabling mist, floating particles, and heavy background animations.',
+                                  'Stops background mist, floating particles, blur effects, and heavy shaders to reduce lag on slower devices.',
                                   style: CodexTypography.metadata(p.textMuted),
                                 ),
                               ],
