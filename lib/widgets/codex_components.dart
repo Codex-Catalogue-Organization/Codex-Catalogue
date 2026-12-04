@@ -119,6 +119,29 @@ class _CodexChipState extends State<CodexChip> {
   }
 }
 
+class CodexTruthPointsBadge extends StatelessWidget {
+  const CodexTruthPointsBadge({super.key, required this.truthPoints});
+
+  final int truthPoints;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.codex;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: p.surface.withValues(alpha: 0.85),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: p.accent.withValues(alpha: 0.5)),
+      ),
+      child: Text(
+        '✦ $truthPoints TP',
+        style: CodexTypography.chip(p.accent),
+      ),
+    );
+  }
+}
+
 class CodexButton extends StatefulWidget {
   const CodexButton({
     super.key,

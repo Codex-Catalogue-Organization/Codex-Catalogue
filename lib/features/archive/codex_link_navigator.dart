@@ -6,6 +6,7 @@ import '../../models/app_user.dart';
 import '../../models/artifact.dart';
 import '../../models/lore_entry.dart';
 import '../../providers/codex_providers.dart';
+import '../../services/auth_service.dart';
 import '../../widgets/codex_components.dart';
 import '../../widgets/codex_reading_portal.dart';
 import '../reader/reader_screen.dart';
@@ -44,25 +45,11 @@ Future<void> navigateToCodexLog(
     }
 
     if (user != null && firebaseReady) {
-      unawaited(
-        ref
-            .read(firestoreServiceProvider)
-            .awardTruthPointsOnce(
-              userId: user.uid,
-              claimKey: CodexTruthPoints.artifactOpenClaim(target.id),
-              points: CodexTruthPoints.storyOpen,
-            )
-            .then((awarded) {
-              if (awarded > 0 && context.mounted) {
-                showCodexToast(
-                  context,
-                  '✦ +$awarded Truth Points · Log opened',
-                );
-              }
-            })
-            .catchError((Object e) {
-              debugPrint('TP open claim failed: $e');
-            }),
+      _claimOpenTruthPoints(
+        context,
+        ref,
+        userId: user.uid,
+        claimKey: CodexTruthPoints.artifactOpenClaim(target.id),
       );
     }
     final resolvedTarget = target;
@@ -103,28 +90,14 @@ Future<void> navigateToCodexLog(
   }
 
   if (user != null && firebaseReady) {
-    unawaited(
-      ref
-          .read(firestoreServiceProvider)
-          .awardTruthPointsOnce(
-            userId: user.uid,
-            claimKey: CodexTruthPoints.loreOpenClaim(
-              link.division,
-              loreTarget.id,
-            ),
-            points: CodexTruthPoints.storyOpen,
-          )
-          .then((awarded) {
-            if (awarded > 0 && context.mounted) {
-              showCodexToast(
-                context,
-                '✦ +$awarded Truth Points · Log opened',
-              );
-            }
-          })
-          .catchError((Object e) {
-            debugPrint('TP open claim failed: $e');
-          }),
+    _claimOpenTruthPoints(
+      context,
+      ref,
+      userId: user.uid,
+      claimKey: CodexTruthPoints.loreOpenClaim(
+        link.division,
+        loreTarget.id,
+      ),
     );
   }
   final resolvedLore = loreTarget;
@@ -133,6 +106,37 @@ Future<void> navigateToCodexLog(
       metadata: CodexReadingPortalMetadata.fromLoreEntry(resolvedLore),
       builder: (_) => LoreEntryDetailScreen(entry: resolvedLore),
     ),
+  );
+}
+
+void _claimOpenTruthPoints(
+  BuildContext context,
+  WidgetRef ref, {
+  required String userId,
+  required String claimKey,
+}) {
+  unawaited(
+    ref
+        .read(firestoreServiceProvider)
+        .awardTruthPointsOnce(
+          userId: userId,
+          claimKey: claimKey,
+          points: CodexTruthPoints.storyOpen,
+        )
+        .then((awarded) {
+          if (awarded > 0 && context.mounted) {
+            showCodexToast(
+              context,
+              '✦ +$awarded Truth Points · Log opened',
+            );
+          }
+        })
+        .catchError((Object e) {
+          debugPrint('TP open claim failed: $e');
+          if (context.mounted) {
+            showCodexToast(context, AuthService.formatAuthError(e));
+          }
+        }),
   );
 }
 

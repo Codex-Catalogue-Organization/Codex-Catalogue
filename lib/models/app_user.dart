@@ -211,6 +211,46 @@ class AppUser {
     );
   }
 
+  static Map<String, dynamic> newReaderFirestoreMap({
+    required String displayName,
+    required String email,
+    required Object createdAt,
+  }) => {
+    'displayName': displayName,
+    'email': email,
+    'role': UserRole.reader.firestoreValue,
+    'inUniverseRole': UserRole.reader.defaultInUniverseTitle,
+    'vanguardBranch': null,
+    'truthPoints': 0,
+    'bookmarkedArtifactIds': const <String>[],
+    'createdAt': createdAt,
+  };
+
+  AppUser copyWith({
+    String? displayName,
+    String? email,
+    UserRole? role,
+    String? inUniverseRole,
+    String? vanguardBranch,
+    String? authorBranch,
+    int? truthPoints,
+    int? assignedLevel,
+    List<String>? bookmarkedArtifactIds,
+    DateTime? createdAt,
+  }) => AppUser(
+    uid: uid,
+    displayName: displayName ?? this.displayName,
+    email: email ?? this.email,
+    role: role ?? this.role,
+    inUniverseRole: inUniverseRole ?? this.inUniverseRole,
+    vanguardBranch: vanguardBranch ?? this.vanguardBranch,
+    authorBranch: authorBranch ?? this.authorBranch,
+    truthPoints: truthPoints ?? this.truthPoints,
+    assignedLevel: assignedLevel ?? this.assignedLevel,
+    bookmarkedArtifactIds: bookmarkedArtifactIds ?? this.bookmarkedArtifactIds,
+    createdAt: createdAt ?? this.createdAt,
+  );
+
   Map<String, dynamic> toMap() => {
     'displayName': displayName,
     'email': email,

@@ -132,6 +132,28 @@ class _SanctumScreenState extends ConsumerState<SanctumScreen> {
             vaultSaves: vaultCount,
             transcriptions: submissionCount,
           ),
+          if (userAsync.hasError) ...[
+            const SizedBox(height: 10),
+            CodexSectionCard(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(
+                children: [
+                  Icon(Icons.sync_problem_outlined, size: 18, color: p.danger),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Profile sync interrupted.',
+                      style: CodexTypography.metadata(p.textMuted),
+                    ),
+                  ),
+                  CodexIconPillButton(
+                    label: 'Retry',
+                    onTap: () => ref.invalidate(currentUserProvider),
+                  ),
+                ],
+              ),
+            ),
+          ],
           if (user != null && user.availableBranches.isNotEmpty) ...[
             const SizedBox(height: 12),
             _LoreBranchSelectorCard(

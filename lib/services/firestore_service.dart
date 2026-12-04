@@ -7,12 +7,15 @@ import '../models/lore_config.dart';
 import '../models/lore_entry.dart';
 
 class FirestoreService {
-  FirestoreService({FirebaseFirestore? firestore})
-    : _db = firestore ?? FirebaseFirestore.instance;
+  FirestoreService({
+    FirebaseFirestore? firestore,
+    this.onTruthPointsUpdated,
+  }) : _db = firestore ?? FirebaseFirestore.instance;
 
   static const int _missingUserSentinel = -1;
 
   final FirebaseFirestore _db;
+  final void Function(String userId, int newTruthPoints)? onTruthPointsUpdated;
 
   CollectionReference<Map<String, dynamic>> get _artifacts =>
       _db.collection('artifacts');
@@ -254,7 +257,9 @@ class FirestoreService {
         .collection('tp_claims')
         .doc(CodexTruthPoints.voteArtifactClaim(artifactId));
 
+    int? updatedTruthPoints;
     Future<int> runVoteTransaction() => _db.runTransaction((tx) async {
+      updatedTruthPoints = null;
       final artSnap = await tx.get(artRef);
       if (!artSnap.exists || artSnap.data() == null) return 0;
       final voteSnap = await tx.get(voteRef);
@@ -298,22 +303,27 @@ class FirestoreService {
         awarded = CodexTruthPoints.voteArtifact;
         final currentTp =
             (userSnap.data()!['truthPoints'] as num?)?.toInt() ?? 0;
+        final nextTp = currentTp + awarded;
+        updatedTruthPoints = nextTp;
         tx.set(claimRef, {
           'points': awarded,
           'claimedAt': FieldValue.serverTimestamp(),
         });
         tx.update(userRef, {
-          'truthPoints': currentTp + awarded,
+          'truthPoints': nextTp,
         });
       }
       return awarded;
     });
 
-    final result = await runVoteTransaction();
+    var result = await runVoteTransaction();
     if (result == _missingUserSentinel) {
       await _ensureUserDocExists(userId);
       final retryResult = await runVoteTransaction();
-      return retryResult < 0 ? 0 : retryResult;
+      result = retryResult < 0 ? 0 : retryResult;
+    }
+    if (result > 0 && updatedTruthPoints != null) {
+      onTruthPointsUpdated?.call(userId, updatedTruthPoints!);
     }
     return result;
   }
@@ -539,16 +549,13 @@ class FirestoreService {
     final displayName = (trimmedName != null && trimmedName.isNotEmpty)
         ? trimmedName
         : (matching?.email?.split('@').first ?? 'Seer');
-    await userRef.set({
-      'displayName': displayName,
-      'email': matching?.email ?? '',
-      'role': UserRole.reader.firestoreValue,
-      'inUniverseRole': UserRole.reader.defaultInUniverseTitle,
-      'vanguardBranch': null,
-      'truthPoints': 0,
-      'bookmarkedArtifactIds': const <String>[],
-      'createdAt': FieldValue.serverTimestamp(),
-    });
+    await userRef.set(
+      AppUser.newReaderFirestoreMap(
+        displayName: displayName,
+        email: matching?.email ?? '',
+        createdAt: FieldValue.serverTimestamp(),
+      ),
+    );
   }
 
   /// Atomically awards [points] once per unique [claimKey] in `users/{uid}/tp_claims`.
@@ -565,7 +572,9 @@ class FirestoreService {
     final userRef = _db.collection('users').doc(userId);
     final claimRef = userRef.collection('tp_claims').doc(sanitizedKey);
 
+    int? updatedTruthPoints;
     Future<int> runClaimTransaction() => _db.runTransaction((tx) async {
+      updatedTruthPoints = null;
       final claimSnap = await tx.get(claimRef);
       if (claimSnap.exists) return 0;
       final userSnap = await tx.get(userRef);
@@ -575,22 +584,27 @@ class FirestoreService {
 
       final currentTp =
           (userSnap.data()!['truthPoints'] as num?)?.toInt() ?? 0;
+      final nextTp = currentTp + points;
+      updatedTruthPoints = nextTp;
 
       tx.set(claimRef, {
         'points': points,
         'claimedAt': FieldValue.serverTimestamp(),
       });
       tx.update(userRef, {
-        'truthPoints': currentTp + points,
+        'truthPoints': nextTp,
       });
       return points;
     });
 
-    final result = await runClaimTransaction();
+    var result = await runClaimTransaction();
     if (result == _missingUserSentinel) {
       await _ensureUserDocExists(userId);
       final retryResult = await runClaimTransaction();
-      return retryResult < 0 ? 0 : retryResult;
+      result = retryResult < 0 ? 0 : retryResult;
+    }
+    if (result > 0 && updatedTruthPoints != null) {
+      onTruthPointsUpdated?.call(userId, updatedTruthPoints!);
     }
     return result;
   }

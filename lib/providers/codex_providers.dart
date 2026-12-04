@@ -18,9 +18,14 @@ import '../services/vault_local_service.dart';
 final firebaseReadyProvider = StateProvider<bool>((ref) => false);
 
 final authServiceProvider = Provider<AuthService>((ref) => AuthService());
-final firestoreServiceProvider = Provider<FirestoreService>(
-  (ref) => FirestoreService(),
-);
+final firestoreServiceProvider = Provider<FirestoreService>((ref) {
+  final ready = ref.watch(firebaseReadyProvider);
+  if (!ready) return FirestoreService();
+  final auth = ref.watch(authServiceProvider);
+  return FirestoreService(
+    onTruthPointsUpdated: auth.notifyUserTruthPointsUpdated,
+  );
+});
 final githubImageServiceProvider = Provider<GithubImageService>((ref) {
   final ready = ref.watch(firebaseReadyProvider);
   return GithubImageService(
