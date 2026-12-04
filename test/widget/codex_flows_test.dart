@@ -4433,6 +4433,89 @@ void main() {
   );
 
   testWidgets(
+    'Photosensitive warning gate appears before exploring Landing or Dashboard and toggles Safe Motion across the app',
+    (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey('scope_photosensitive_gate'),
+          overrides: [
+            firebaseReadyProvider.overrideWith((ref) => false),
+            currentUserProvider.overrideWith((ref) => Stream.value(null)),
+            photosensitiveWarningAcknowledgedProvider.overrideWith(
+              (ref) => false,
+            ),
+            approvedArtifactsProvider.overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+          ],
+          child: const CodexCatalogueApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Warning gate blocks Landing & Dashboard until acknowledged
+      expect(find.text('PHOTOSENSITIVE & MOTION NOTICE'), findsOneWidget);
+      expect(find.text('Visual Effects Warning'), findsOneWidget);
+      expect(find.text('Performance Mode (Reduce Lag)'), findsOneWidget);
+      expect(find.byType(LandingScreen), findsNothing);
+      expect(find.text('GRAND ARCHIVE'), findsNothing);
+
+      // Enable Safe Motion & Continue
+      await tester.ensureVisible(find.text('Enable Safe Motion & Continue'));
+      await tester.tap(find.text('Enable Safe Motion & Continue'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(LandingScreen), findsOneWidget);
+      expect(find.text('Safe Motion: ON'), findsOneWidget);
+      expect(find.text('Perf Mode: OFF'), findsOneWidget);
+      final landingElement = tester.element(find.byType(LandingScreen));
+      expect(MediaQuery.maybeDisableAnimationsOf(landingElement), isTrue);
+
+      // Enter Dashboard and verify Settings reflects Safe Mode ON & Performance Mode OFF
+      await tester.ensureVisible(find.text('Browse the Grand Archive'));
+      await tester.tap(find.text('Browse the Grand Archive'));
+      await tester.pumpAndSettle();
+      expect(find.text('GRAND ARCHIVE'), findsOneWidget);
+
+      await tester.tap(find.text('Sanctum'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Settings'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Photosensitive Safe Mode'), findsOneWidget);
+      expect(find.text('Performance Mode'), findsOneWidget);
+      final safeSwitch = find.byType(Switch).at(0);
+      final perfSwitch = find.byType(Switch).at(1);
+      await tester.ensureVisible(safeSwitch);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(safeSwitch).value, isTrue);
+      expect(tester.widget<Switch>(perfSwitch).value, isFalse);
+
+      await tester.tap(safeSwitch);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(safeSwitch).value, isFalse);
+      expect(
+        MediaQuery.maybeDisableAnimationsOf(
+          tester.element(find.byType(SanctumSettingsScreen)),
+        ),
+        isFalse,
+      );
+
+      await tester.ensureVisible(perfSwitch);
+      await tester.pumpAndSettle();
+      await tester.tap(perfSwitch);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Switch>(perfSwitch).value, isTrue);
+      expect(
+        MediaQuery.maybeDisableAnimationsOf(
+          tester.element(find.byType(SanctumSettingsScreen)),
+        ),
+        isTrue,
+      );
+    },
+  );
+
+  testWidgets(
     'StudioWizardScreen supports fullscreen editing for Description, ChapterComposer, Lore Summary/Dossier, and Memorandums',
     (tester) async {
       final seeker = AppUser(
