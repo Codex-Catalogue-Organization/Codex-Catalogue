@@ -5,9 +5,9 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/theme/codex_tokens.dart';
-import '../features/archive/data/lore_seed_data.dart';
 import '../models/app_user.dart';
 import '../models/artifact.dart';
+import '../models/hierarchy_roster_entry.dart';
 import '../models/lore_config.dart';
 import '../models/lore_entry.dart';
 import '../services/auth_service.dart';
@@ -121,31 +121,25 @@ final filteredArtifactsProvider = Provider<AsyncValue<List<Artifact>>>((ref) {
 
 final loreDivisionEntriesProvider =
     StreamProvider.family<List<LoreEntry>, ArchiveDivision>((ref, division) {
-      final seeds = seedEntriesForDivision(division);
       final ready = ref.watch(firebaseReadyProvider);
       final memCached = _CatalogueCache.getMemoryLore(division);
       if (!ready || division.firestoreCollection == null) {
-        return Stream.value(
-          memCached == null || memCached.isEmpty ? seeds : memCached,
-        );
+        return Stream.value(memCached ?? const <LoreEntry>[]);
       }
 
       return (() async* {
         final cached =
             memCached ?? await _CatalogueCache.loadLoreEntries(division);
         if (cached != null) {
-          yield cached.isEmpty ? seeds : cached;
+          yield cached;
         }
 
         await for (final entries
             in ref
                 .watch(firestoreServiceProvider)
                 .watchApprovedLoreEntries(division)) {
-          final resolved = entries.isEmpty ? seeds : entries;
-          if (entries.isNotEmpty) {
-            unawaited(_CatalogueCache.saveLoreEntries(division, entries));
-          }
-          yield resolved;
+          unawaited(_CatalogueCache.saveLoreEntries(division, entries));
+          yield entries;
         }
       })();
     });
@@ -206,6 +200,74 @@ final allUsersProvider = StreamProvider<List<AppUser>>((ref) {
   }
   return ref.watch(firestoreServiceProvider).watchAllUsers();
 });
+
+final hierarchyRosterProvider = StreamProvider<List<HierarchyRosterEntry>>((
+  ref,
+) {
+  final ready = ref.watch(firebaseReadyProvider);
+  if (!ready) return Stream.value(const []);
+  return ref.watch(firestoreServiceProvider).watchHierarchyRoster();
+});
+
+final assignedUsersForTarotRoleProvider =
+    Provider.family<AsyncValue<List<HierarchyRosterEntry>>, String>((
+      ref,
+      roleId,
+    ) {
+      if (roleId == 'mystery') {
+        return const AsyncData(<HierarchyRosterEntry>[]);
+      }
+      final user = ref.watch(currentUserProvider).valueOrNull;
+      final rosterAsync = ref.watch(hierarchyRosterProvider);
+      final adminAllUsers = (user != null && user.role.isAdmin)
+          ? ref.watch(allUsersProvider).valueOrNull
+          : null;
+
+      List<HierarchyRosterEntry> filterAndMerge(
+        List<HierarchyRosterEntry> roster,
+      ) {
+        final byUid = <String, HierarchyRosterEntry>{};
+        for (final entry in roster) {
+          if (entry.assignedRoleId == roleId) {
+            byUid[entry.uid] = entry;
+          }
+        }
+        if (adminAllUsers != null) {
+          for (final member in adminAllUsers) {
+            if (member.assignedTarotRoleId == roleId) {
+              byUid[member.uid] = HierarchyRosterEntry.fromAppUser(member);
+            } else {
+              byUid.remove(member.uid);
+            }
+          }
+        }
+        if (user != null && user.assignedTarotRoleId == roleId) {
+          byUid.putIfAbsent(
+            user.uid,
+            () => HierarchyRosterEntry.fromAppUser(user),
+          );
+        }
+        final matched = byUid.values.toList()
+          ..sort((a, b) {
+            final byTp = b.truthPoints.compareTo(a.truthPoints);
+            if (byTp != 0) return byTp;
+            return a.displayName.toLowerCase().compareTo(
+              b.displayName.toLowerCase(),
+            );
+          });
+        return matched;
+      }
+
+      return rosterAsync.when(
+        data: (roster) => AsyncData(filterAndMerge(roster)),
+        loading: () {
+          final fallback = filterAndMerge(const <HierarchyRosterEntry>[]);
+          if (fallback.isNotEmpty) return AsyncData(fallback);
+          return const AsyncLoading();
+        },
+        error: (_, _) => AsyncData(filterAndMerge(const <HierarchyRosterEntry>[])),
+      );
+    });
 
 final archiveDivisionCountProvider =
     Provider.family<int?, ArchiveDivision>((ref, division) {

@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../models/app_user.dart';
 import '../models/artifact.dart';
+import '../models/hierarchy_roster_entry.dart';
 import '../models/lore_config.dart';
 import '../models/lore_entry.dart';
 
@@ -613,8 +614,71 @@ class FirestoreService {
     required String userId,
     required String displayName,
   }) async {
+    final trimmed = displayName.trim();
     await _db.collection('users').doc(userId).update({
-      'displayName': displayName.trim(),
+      'displayName': trimmed,
+    });
+    await _db
+        .collection('hierarchy_roster')
+        .doc(userId)
+        .set({
+          'displayName': trimmed,
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true))
+        .catchError((_) {});
+  }
+
+  Stream<List<HierarchyRosterEntry>> watchHierarchyRoster() => _db
+      .collection('hierarchy_roster')
+      .snapshots()
+      .map((snap) {
+        final entries =
+            snap.docs
+                .map((d) => HierarchyRosterEntry.fromMap(d.id, d.data()))
+                .toList()
+              ..sort((a, b) {
+                final byTp = b.truthPoints.compareTo(a.truthPoints);
+                if (byTp != 0) return byTp;
+                return a.displayName.toLowerCase().compareTo(
+                  b.displayName.toLowerCase(),
+                );
+              });
+        return entries;
+      });
+
+  final Set<String> _syncedRosterUidsThisSession = <String>{};
+
+  Future<void> syncHierarchyRoster(AppUser user) async {
+    _syncedRosterUidsThisSession.add(user.uid);
+    await _db
+        .collection('hierarchy_roster')
+        .doc(user.uid)
+        .set(
+          HierarchyRosterEntry.fromAppUser(user).toFirestoreMap(),
+          SetOptions(merge: true),
+        )
+        .catchError((_) {
+          _syncedRosterUidsThisSession.remove(user.uid);
+        });
+  }
+
+  Future<void> backfillHierarchyRoster(List<AppUser> users) async {
+    final pending = users
+        .where((u) => _syncedRosterUidsThisSession.add(u.uid))
+        .toList();
+    if (pending.isEmpty) return;
+    final batch = _db.batch();
+    for (final user in pending) {
+      batch.set(
+        _db.collection('hierarchy_roster').doc(user.uid),
+        HierarchyRosterEntry.fromAppUser(user).toFirestoreMap(),
+        SetOptions(merge: true),
+      );
+    }
+    await batch.commit().catchError((_) {
+      for (final user in pending) {
+        _syncedRosterUidsThisSession.remove(user.uid);
+      }
     });
   }
 
@@ -671,6 +735,20 @@ class FirestoreService {
       'assignedLevel': resolvedLevel,
       'inUniverseRole': safeTitle,
     });
+    final updatedTarget = AppUser(
+      uid: target.uid,
+      displayName: target.displayName,
+      email: target.email,
+      role: nextRole,
+      inUniverseRole: safeTitle,
+      vanguardBranch: target.vanguardBranch,
+      authorBranch: target.authorBranch,
+      truthPoints: target.truthPoints,
+      assignedLevel: resolvedLevel,
+      bookmarkedArtifactIds: target.bookmarkedArtifactIds,
+      createdAt: target.createdAt,
+    );
+    await syncHierarchyRoster(updatedTarget);
   }
 
   Future<void> updateUserBranch({
@@ -678,10 +756,36 @@ class FirestoreService {
     required String branch,
   }) async {
     final trimmed = branch.trim();
-    final field = user.hierarchyLevel >= 3 ? 'authorBranch' : 'vanguardBranch';
-    await _db.collection('users').doc(user.uid).update({
-      field: trimmed,
-      'inUniverseRole': trimmed,
+    final level = user.hierarchyLevel;
+    final allowed = switch (level) {
+      2 => AppUser.level2Branches,
+      3 => AppUser.level3Branches,
+      _ => const <String>[],
+    };
+    if (!allowed.contains(trimmed)) {
+      throw ArgumentError(
+        'Invalid branch "$trimmed" for hierarchy level $level.',
+      );
+    }
+
+    final field = level == 3 ? 'authorBranch' : 'vanguardBranch';
+    final userRef = _db.collection('users').doc(user.uid);
+    await _db.runTransaction((tx) async {
+      final snap = await tx.get(userRef);
+      final existing = snap.data()?[field] as String?;
+      if (existing != null && allowed.contains(existing)) {
+        throw StateError(
+          'Your Level $level calling has already been sealed as $existing.',
+        );
+      }
+      tx.update(userRef, {
+        field: trimmed,
+        'inUniverseRole': trimmed,
+      });
     });
+    final updatedUser = level == 3
+        ? user.copyWith(authorBranch: trimmed, inUniverseRole: trimmed)
+        : user.copyWith(vanguardBranch: trimmed, inUniverseRole: trimmed);
+    await syncHierarchyRoster(updatedUser);
   }
 }

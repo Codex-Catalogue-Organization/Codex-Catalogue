@@ -3,6 +3,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import '../models/app_user.dart';
+import '../models/hierarchy_roster_entry.dart';
 
 class AuthService {
   AuthService({FirebaseAuth? auth, FirebaseFirestore? firestore})
@@ -22,8 +23,28 @@ class AuthService {
   final Set<String> _ensuredProfiles = <String>{};
   final Set<String> _pendingSignUpUids = <String>{};
   final Map<String, Future<void>> _inFlightEnsures = <String, Future<void>>{};
+  final Map<String, String> _lastRosterSignatureByUid = <String, String>{};
   final _tpUpdateController =
       StreamController<({String uid, int truthPoints})>.broadcast();
+
+  void _syncPublicRoster(AppUser user) {
+    final sig =
+        '${user.displayName}|${user.rankTitle}|${user.assignedTarotRoleId}|${user.hierarchyLevel}|${user.truthPoints}';
+    if (_lastRosterSignatureByUid[user.uid] == sig) return;
+    _lastRosterSignatureByUid[user.uid] = sig;
+    unawaited(
+      _firestore
+          .collection('hierarchy_roster')
+          .doc(user.uid)
+          .set(
+            HierarchyRosterEntry.fromAppUser(user).toFirestoreMap(),
+            SetOptions(merge: true),
+          )
+          .catchError((_) {
+            _lastRosterSignatureByUid.remove(user.uid);
+          }),
+    );
+  }
 
   User? get currentFirebaseUser => _auth.currentUser;
 
@@ -75,6 +96,7 @@ class AuthService {
     void emitUser(AppUser next) {
       if (cancelled || controller.isClosed) return;
       latestEmitted = next;
+      _syncPublicRoster(next);
       controller.add(next);
     }
 
@@ -237,7 +259,7 @@ class AuthService {
       _pendingSignUpUids.remove(user.uid);
     }
 
-    return AppUser(
+    final createdUser = AppUser(
       uid: user.uid,
       displayName: trimmedName,
       email: trimmedEmail,
@@ -245,6 +267,8 @@ class AuthService {
       inUniverseRole: UserRole.reader.defaultInUniverseTitle,
       createdAt: DateTime.now(),
     );
+    _syncPublicRoster(createdUser);
+    return createdUser;
   }
 
   /// Maps Firebase exceptions into concise user-facing error messages.
