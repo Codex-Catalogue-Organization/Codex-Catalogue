@@ -11,6 +11,7 @@ import 'package:codex_catalouge/models/lore_config.dart';
 import 'package:codex_catalouge/features/about/about_role_detail_screen.dart';
 import 'package:codex_catalouge/features/about/about_us_screen.dart';
 import 'package:codex_catalouge/features/about/widgets/about_tarot_card.dart';
+import 'package:codex_catalouge/features/archive/archive_hub_page.dart';
 import 'package:codex_catalouge/features/archive/archive_screen.dart';
 import 'package:codex_catalouge/features/archive/artifacts_archive_page.dart';
 import 'package:codex_catalouge/features/archive/lore_division_page.dart';
@@ -71,6 +72,9 @@ class _FakeAuthService implements AuthService {
 
   @override
   Stream<AppUser?> watchCurrentUser() => Stream.value(null);
+
+  @override
+  void notifyUserTruthPointsUpdated(String userId, int newTruthPoints) {}
 
   @override
   Future<AppUser> signUp({
@@ -3028,6 +3032,166 @@ void main() {
   );
 
   testWidgets(
+    'Truth Points update live in Archive, Reader, Lore Detail, and Sanctum without refreshing',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      var currentUser = AppUser(
+        uid: 'u_live_ui',
+        displayName: 'Fresh_Seeker',
+        email: 'fresh@codex.org',
+        role: UserRole.reader,
+        truthPoints: 0,
+        createdAt: DateTime(2026),
+      );
+      final userCtrl = StreamController<AppUser?>.broadcast();
+      addTearDown(userCtrl.close);
+
+      final fakeFs = _FakeCouncilFirestoreService(
+        onTruthPointsUpdated: (uid, nextTp) {
+          if (uid == currentUser.uid) {
+            currentUser = currentUser.copyWith(truthPoints: nextTp);
+            userCtrl.add(currentUser);
+          }
+        },
+      );
+      final art = _sampleArtifact(id: 'art_live_ui');
+      fakeFs.artifactsById[art.id] = art;
+      final lore = LoreEntry(
+        id: 'lore_live_ui',
+        division: ArchiveDivision.realms,
+        entryNumber: 1,
+        entryCode: 'RLM-0001',
+        title: 'Mirror Spire',
+        classification: 'Liminal',
+        originOrDomain: 'Sunken Reach',
+        summary: 'Short realm log.',
+        dossierContent: 'Short prose.',
+        status: ArtifactStatus.approved,
+        updatedAt: DateTime(2026),
+      );
+      fakeFs.loreEntriesById[lore.id] = lore;
+
+      // 1. ArchiveHubPage updates live from 0 TP -> 2 TP
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey('scope_live_hub'),
+          overrides: [
+            firebaseReadyProvider.overrideWith((ref) => true),
+            firestoreServiceProvider.overrideWith((ref) => fakeFs),
+            currentUserProvider.overrideWith((ref) async* {
+              yield currentUser;
+              yield* userCtrl.stream;
+            }),
+          ],
+          child: MaterialApp(
+            theme: CodexTheme.build(CodexThemeMode.dark),
+            home: Scaffold(
+              body: ArchiveHubPage(onOpenDivision: (_) {}),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('✦ 0 TP'), findsOneWidget);
+
+      await fakeFs.awardTruthPointsOnce(
+        userId: currentUser.uid,
+        claimKey: CodexTruthPoints.artifactOpenClaim(art.id),
+        points: CodexTruthPoints.storyOpen,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('✦ 2 TP'), findsOneWidget);
+
+      // 2. ReaderScreen displays live TP badge and updates on completion (+4) and vote (+2)
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey('scope_live_reader'),
+          overrides: [
+            firebaseReadyProvider.overrideWith((ref) => true),
+            firestoreServiceProvider.overrideWith((ref) => fakeFs),
+            currentUserProvider.overrideWith((ref) async* {
+              yield currentUser;
+              yield* userCtrl.stream;
+            }),
+          ],
+          child: MaterialApp(
+            theme: CodexTheme.build(CodexThemeMode.dark),
+            home: ReaderScreen(artifact: art),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('✦ 2 TP'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 5));
+      await tester.ensureVisible(find.text('▲'));
+      await tester.pumpAndSettle();
+      expect(find.text('✦ 6 TP'), findsOneWidget);
+
+      await tester.tap(find.text('▲'));
+      await tester.pumpAndSettle();
+      expect(find.text('✦ 8 TP'), findsOneWidget);
+
+      // 3. LoreEntryDetailScreen displays live TP badge and updates on completion (+4)
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey('scope_live_lore'),
+          overrides: [
+            firebaseReadyProvider.overrideWith((ref) => true),
+            firestoreServiceProvider.overrideWith((ref) => fakeFs),
+            currentUserProvider.overrideWith((ref) async* {
+              yield currentUser;
+              yield* userCtrl.stream;
+            }),
+          ],
+          child: MaterialApp(
+            theme: CodexTheme.build(CodexThemeMode.dark),
+            home: LoreEntryDetailScreen(entry: lore),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('✦ 8 TP'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(find.text('✦ 12 TP'), findsOneWidget);
+
+      // 4. SanctumScreen displays the updated 12 TP immediately
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey('scope_live_sanctum'),
+          overrides: [
+            firebaseReadyProvider.overrideWith((ref) => true),
+            firestoreServiceProvider.overrideWith((ref) => fakeFs),
+            currentUserProvider.overrideWith((ref) async* {
+              yield currentUser;
+              yield* userCtrl.stream;
+            }),
+            authorSubmissionsProvider.overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+            authorLoreSubmissionsProvider(ArchiveDivision.realms).overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+            authorLoreSubmissionsProvider(ArchiveDivision.groupsOfInterest)
+                .overrideWith((ref) => Stream.value(const [])),
+            authorLoreSubmissionsProvider(ArchiveDivision.entities).overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+          ],
+          child: MaterialApp(
+            theme: CodexTheme.build(CodexThemeMode.dark),
+            home: const Scaffold(body: SanctumScreen()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('✦ 12'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
     'Admin can feature, reorder, and remove chapters across Artifact and Lore divisions in CouncilScreen',
     (tester) async {
       final fakeFs = _FakeCouncilFirestoreService();
@@ -5263,6 +5427,11 @@ void main() {
 }
 
 class _FakeCouncilFirestoreService implements FirestoreService {
+  _FakeCouncilFirestoreService({this.onTruthPointsUpdated});
+
+  @override
+  final void Function(String userId, int newTruthPoints)? onTruthPointsUpdated;
+
   final List<String> retractedIds = [];
   final List<String> rejectedIds = [];
   final List<String> deletedIds = [];
@@ -5316,6 +5485,7 @@ class _FakeCouncilFirestoreService implements FirestoreService {
   final List<Artifact> submittedArtifactRevisions = [];
   final List<String> rejectedArtifactRevisionIds = [];
   final Map<String, Artifact> artifactsById = {};
+  final Map<String, LoreEntry> loreEntriesById = {};
   final Map<String, int> votesByKey = {};
   final Map<String, int> tpByClaimKey = {};
   int get totalAwardedTp => tpByClaimKey.values.fold(0, (a, b) => a + b);
@@ -5323,6 +5493,12 @@ class _FakeCouncilFirestoreService implements FirestoreService {
   @override
   Stream<Artifact?> watchArtifactById(String id) =>
       Stream.value(artifactsById[id]);
+
+  @override
+  Stream<LoreEntry?> watchLoreEntryById(
+    ArchiveDivision division,
+    String entryId,
+  ) => Stream.value(loreEntriesById[entryId]);
 
   @override
   Stream<int> watchUserVote(String artifactId, String userId) =>
@@ -5350,6 +5526,7 @@ class _FakeCouncilFirestoreService implements FirestoreService {
   }) async {
     if (tpByClaimKey.containsKey(claimKey)) return 0;
     tpByClaimKey[claimKey] = points;
+    onTruthPointsUpdated?.call(userId, totalAwardedTp);
     return points;
   }
 
